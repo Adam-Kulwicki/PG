@@ -7,8 +7,33 @@ use axum::{
     routing::get,
     Router,
 };
-use utoipa::OpenApi;
+use utoipa::{
+    openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
+    Modify, OpenApi,
+};
 use utoipa_swagger_ui::SwaggerUi;
+
+/// Rejestruje schemat `bearer_auth` (JWT) w `components.securitySchemes` dla przycisku Authorize w Swagger UI.
+struct SecurityAddon;
+
+impl Modify for SecurityAddon {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        if let Some(components) = openapi.components.as_mut() {
+            components.add_security_scheme(
+                "bearer_auth",
+                SecurityScheme::Http(
+                    HttpBuilder::new()
+                        .scheme(HttpAuthScheme::Bearer)
+                        .bearer_format("JWT")
+                        .description(Some(
+                            "Token JWT zwrócony przez `POST /api/v1/auth/register` lub `POST /api/v1/auth/login`",
+                        ))
+                        .build(),
+                ),
+            );
+        }
+    }
+}
 
 /// Nadpisanie `index.css` ładowanego przez Swagger UI po `swagger-ui.css`.
 ///
@@ -99,12 +124,17 @@ body {
             "{ \"error\": \"Czytelny opis błędu\", \"code\": \"BAD_REQUEST\" }\n",
             "```\n\n",
             "* `400` **`BAD_REQUEST`** — nieprawidłowe dane wejściowe lub parametry zapytania.\n\n",
-            "* `401` **`UNAUTHORIZED`** — błędny agent_id / api_key lub nieaktywne konto agenta.\n\n",
-            "* `404` **`NOT_FOUND`** — zasób (mecz, agent, przebieg backtestu) nie istnieje.\n\n",
-            "* `409` **`CONFLICT`** / **`BET_REJECTED`** — konflikt stanu (np. backtest już trwa) lub zakład odrzucony regułami giełdy.\n\n",
-            "* `422` **`INSUFFICIENT_FUNDS`** — stawka przekracza dostępne saldo portfela agenta.\n\n",
-            "* `500` **`DATABASE_ERROR`** — wewnętrzny błąd bazy danych PostgreSQL.\n\n",
+            "* `401` **`UNAUTHORIZED`** — błędny `agent_id` / `api_key`, błędne dane logowania lub brak/nieważny/unieważniony token JWT.\n\n",
+            "* `403` **`FORBIDDEN`** — konto nieaktywne lub brak wymaganej roli (np. `ADMIN`).\n\n",
+            "* `404` **`NOT_FOUND`** — zasób (mecz, agent, użytkownik, przebieg backtestu) nie istnieje.\n\n",
+            "* `409` **`CONFLICT`** / **`BET_REJECTED`** — konflikt stanu (np. zajęty login/email, backtest już trwa) lub zakład odrzucony regułami giełdy.\n\n",
+            "* `422` **`INSUFFICIENT_FUNDS`** — stawka przekracza dostępne saldo portfela.\n\n",
+            "* `500` **`DATABASE_ERROR`** / **`INTERNAL_ERROR`** — wewnętrzny błąd bazy danych PostgreSQL lub serwera.\n\n",
             "* `502` **`EXTERNAL_API_ERROR`** / **`EXTERNAL_DATA_ERROR`** — błąd komunikacji lub formatu danych zewnętrznego dostawcy.\n\n",
+            "### Uwierzytelnianie ludzkich typerów (`/api/v1/auth`)\n\n",
+            "* Hasła przechowywane są wyłącznie w postaci hasha **Argon2id** (PHC z losową solą).\n\n",
+            "* Rejestracja (`POST /api/v1/auth/register`) i logowanie (`POST /api/v1/auth/login` przez `username` lub `email`) zwracają token **JWT HS256**, przekazywany jako `Authorization: Bearer <token>` (kliknij przycisk **Authorize** powyżej).\n\n",
+            "* Wylogowanie (`POST /api/v1/auth/logout`) natychmiast dezaktywuje bieżący token w tabeli `revoked_tokens`, a zmiana hasła (`POST /api/v1/auth/change-password`) podbija `token_version` i unieważnia wszystkie dotychczasowe sesje.\n\n",
             "### Protokół WebSocket dla agentów AI (`/ws/agent`)\n\n",
             "* **Adres:** `ws://localhost:3000/ws/agent?agent_id={id}&api_key={key}` *(uwierzytelnienie aktywnego agenta przed upgrade'em — błąd zwraca 401 Unauthorized)*.\n\n",
             "* **Po połączeniu:** serwer wysyła `WELCOME` (podczas aktywnego backtestu z wirtualnym saldem z BacktestStore) oraz zaległe okazje `MATCH_OPPORTUNITY` (*Late Joiners*) dla przyszłych meczów SCHEDULED z kursami i predykcjami, na które agent jeszcze nie obstawił.\n\n",
@@ -134,8 +164,18 @@ body {
             "```"
         )
     ),
+    modifiers(&SecurityAddon),
     paths(
         crate::api::health::health_check,
+        crate::api::auth::register,
+        crate::api::auth::login,
+        crate::api::auth::me,
+        crate::api::auth::logout,
+        crate::api::auth::change_password,
+        crate::api::users::get_users_leaderboard,
+        crate::api::users::place_my_bet,
+        crate::api::users::get_my_bets,
+        crate::api::users::get_user_bets_by_id,
         crate::api::matches::list_matches,
         crate::api::matches::get_match_by_id,
         crate::api::agents::list_agents,
@@ -156,6 +196,15 @@ body {
         schemas(
             crate::error::ErrorResponse,
             crate::api::health::HealthResponse,
+            crate::api::auth::RegisterRequestDto,
+            crate::api::auth::LoginRequestDto,
+            crate::api::auth::ChangePasswordRequestDto,
+            crate::api::auth::AuthResponse,
+            crate::models::user::UserProfileDto,
+            crate::models::user::UserBet,
+            crate::models::user::UserLeaderboardEntryDto,
+            crate::api::users::PlaceUserBetDto,
+            crate::api::users::PlacedUserBetResponse,
             crate::models::match_model::MatchWithDetailsDto,
             crate::models::match_model::MatchDetails,
             crate::models::match_model::FootballTeamStats,
@@ -185,11 +234,13 @@ body {
     ),
     tags(
         (name = "Health", description = "Diagnostyka serwera, połączenia z PostgreSQL oraz liczby aktywnych agentów WebSocket"),
+        (name = "Auth", description = "Rejestracja, logowanie (Argon2id + JWT HS256), profil zalogowanego użytkownika, wylogowanie z dezaktywacją tokenu i zmiana hasła"),
+        (name = "Users", description = "Publiczny ranking ludzkich typerów, stawianie kuponów przez REST oraz historia zakładów użytkowników"),
         (name = "Matches", description = "Przeglądanie, filtrowanie i paginacja meczów sportowych (FOOTBALL, BASKETBALL, TENNIS, CS2) wraz z kursami MARKET_AVG i JSONB match_details"),
         (name = "Agents", description = "Rejestracja agentów AI, produkcyjny ranking ROI i historia kuponów"),
         (name = "Predictions", description = "Przyjmowanie prognoz z silników predykcyjnych ML, automatyczna wycena kursów MARKET_AVG i broadcast okazji na WebSocket"),
         (name = "Ingest", description = "Ręczne wyzwalanie synchronizacji danych sportowych (football, basketball, tennis, cs2, all) poza harmonogramem"),
-        (name = "Simulation", description = "Rozliczanie kuponów produkcyjnych oraz izolowany historyczny backtesting dzień po dniu (BacktestStore)")
+        (name = "Simulation", description = "Rozliczanie kuponów produkcyjnych (agentów AI i użytkowników) oraz izolowany historyczny backtesting dzień po dniu (BacktestStore)")
     )
 )]
 pub struct ApiDoc;

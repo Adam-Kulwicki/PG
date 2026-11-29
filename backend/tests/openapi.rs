@@ -25,6 +25,15 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
 
     let expected_operations = [
         ("/health", "get"),
+        ("/api/v1/auth/register", "post"),
+        ("/api/v1/auth/login", "post"),
+        ("/api/v1/auth/me", "get"),
+        ("/api/v1/auth/logout", "post"),
+        ("/api/v1/auth/change-password", "post"),
+        ("/api/v1/users/leaderboard", "get"),
+        ("/api/v1/users/me/bets", "post"),
+        ("/api/v1/users/me/bets", "get"),
+        ("/api/v1/users/{id}/bets", "get"),
         ("/api/v1/matches", "get"),
         ("/api/v1/matches/{id}", "get"),
         ("/api/v1/agents", "get"),
@@ -62,6 +71,15 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
     let expected_schemas = [
         "ErrorResponse",
         "HealthResponse",
+        "RegisterRequestDto",
+        "LoginRequestDto",
+        "ChangePasswordRequestDto",
+        "AuthResponse",
+        "UserProfileDto",
+        "UserBet",
+        "UserLeaderboardEntryDto",
+        "PlaceUserBetDto",
+        "PlacedUserBetResponse",
         "MatchWithDetailsDto",
         "MatchDetails",
         "FootballTeamStats",
@@ -104,6 +122,53 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
         "pole api_key nie może być ujawniane w schemacie Agent"
     );
 
+    // Żaden schemat OpenAPI nie może ujawniać hasha hasła ani token_version.
+    for (schema_name, schema_val) in schemas {
+        if let Some(props) = schema_val["properties"].as_object() {
+            assert!(
+                !props.contains_key("password_hash"),
+                "schemat {schema_name} nie może ujawniać pola password_hash"
+            );
+            assert!(
+                !props.contains_key("token_version"),
+                "schemat {schema_name} nie może ujawniać pola token_version"
+            );
+        }
+    }
+
+    let leaderboard_props = schemas["UserLeaderboardEntryDto"]["properties"]
+        .as_object()
+        .expect("brak properties w schemacie UserLeaderboardEntryDto");
+    assert!(
+        !leaderboard_props.contains_key("email"),
+        "publiczny ranking typerów nie może ujawniać pola email"
+    );
+
+    // Schemat bezpieczeństwa JWT Bearer (przycisk Authorize w Swagger UI)
+    let bearer_scheme = &spec["components"]["securitySchemes"]["bearer_auth"];
+    assert_eq!(bearer_scheme["type"].as_str(), Some("http"));
+    assert_eq!(bearer_scheme["scheme"].as_str(), Some("bearer"));
+    assert_eq!(bearer_scheme["bearerFormat"].as_str(), Some("JWT"));
+
+    for (path, method) in [
+        ("/api/v1/auth/me", "get"),
+        ("/api/v1/auth/logout", "post"),
+        ("/api/v1/auth/change-password", "post"),
+        ("/api/v1/users/me/bets", "post"),
+        ("/api/v1/users/me/bets", "get"),
+        ("/api/v1/users/{id}/bets", "get"),
+    ] {
+        let security = paths[path][method]["security"]
+            .as_array()
+            .unwrap_or_else(|| panic!("operacja {method} {path} powinna wymagać security"));
+        assert!(
+            security
+                .iter()
+                .any(|entry| entry.get("bearer_auth").is_some()),
+            "operacja {method} {path} powinna wymagać schematu bearer_auth"
+        );
+    }
+
     let info_desc = spec["info"]["description"]
         .as_str()
         .expect("brak info.description w specyfikacji");
@@ -137,7 +202,7 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
     let tags = spec["tags"]
         .as_array()
         .expect("brak listy tags w specyfikacji");
-    assert_eq!(tags.len(), 6, "oczekiwano dokładnie 6 tagów w OpenAPI");
+    assert_eq!(tags.len(), 8, "oczekiwano dokładnie 8 tagów w OpenAPI");
 }
 
 #[test]

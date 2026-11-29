@@ -58,7 +58,7 @@ Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `toki
   * Blokada wiersza portfela (`SELECT ... FOR UPDATE`), serializująca równoległe zakłady jednego gracza/agenta, oraz `FOR SHARE OF m` na meczu.
   * Walidacja stawki (`> 0`, maks. 2 miejsca po przecinku, wystarczające saldo), statusu meczu (`SCHEDULED` i przed czasem rozpoczęcia), aktywności konta (`is_active = TRUE`), braku duplikatu zakładu oraz dostępności kursu `MARKET_AVG`.
   * Wyliczanie wartości oczekiwanej `EV = prob * odds - 1` (4 miejsca po przecinku) na podstawie średniej (`AVG`) z predykcji wszystkich modeli dla danego meczu oraz zamrożenie kursu `odds_taken`.
-* **Rozliczanie kuponów (`settlement.rs`):** automatyczne rozliczanie wszystkich `PENDING` zakładów zarówno agentów AI (`settle_matches` → `bets` + powiadomienia `MATCH_SETTLED` na WebSocket), jak i ludzkich typerów (`settle_user_matches` → `user_bets`) dla meczów `FINISHED` i `CANCELLED` (`WON`, `LOST`, `VOID` ze zwrotem stawki) — każdy mecz w osobnej transakcji ACID (`FOR UPDATE` po `agent_id`/`user_id` ograniczające ryzyko deadlocków).
+* **Rozliczanie kuponów (`settlement.rs`):** wyzwalane przez `POST /api/v1/simulation/settle` rozliczanie wszystkich `PENDING` zakładów zarówno agentów AI (`settle_matches` → `bets` + powiadomienia `MATCH_SETTLED` na WebSocket), jak i ludzkich typerów (`settle_user_matches` → `user_bets`) dla meczów `FINISHED` i `CANCELLED` (`WON`, `LOST`, `VOID` ze zwrotem stawki) — każdy mecz w osobnej transakcji ACID (`FOR UPDATE` po `agent_id`/`user_id` ograniczające ryzyko deadlocków).
 * **Silnik Backtestingu („Wehikuł czasu” — `backtester.rs`):** odtwarza historyczne sezony dzień po dniu (grupowanie po dacie UTC) na w pełni izolowanych, wirtualnych portfelach w pamięci serwera (`BacktestStore`, bez modyfikowania produkcyjnych tabel `agents`, `bets`, `users` i `user_bets`). Przy starcie rozsyła `BACKTEST_STARTED` i początkowe salda `BANKROLL` aktywnym agentom, następnie dla każdego dnia otwiera okno zakładów, rozsyła `MATCH_OPPORTUNITY` bez wyniku, zbiera zakłady przez `bet_window_ms`, natychmiast rozlicza wirtualne kupony (`MATCH_SETTLED`) i zapisuje raport przebiegu (`leaderboard`, kupony z `match_date` i `bankroll_after`). Posiada zabezpieczenie przed równoległym uruchomieniem (`AtomicBool` + RAII guard → `409 Conflict`).
 
 ### Konta użytkowników, uwierzytelnianie i autoryzacja (`src/auth/`, `src/api/auth.rs`, `src/api/users.rs`)
@@ -364,28 +364,44 @@ Sprawdza połączenie z PostgreSQL (`SELECT 1`) i zwraca liczbę aktywnych odbio
 ```
 
 #### `GET /docs` oraz `GET /api-docs/openapi.json`
-Interaktywna dokumentacja Swagger UI (`/docs`) ładująca pełną specyfikację OpenAPI 3 (wraz ze schematami `MatchDetails` dla 4 dyscyplin, schematem autoryzacji `bearer_auth` JWT, formatem błędów i skrótem protokołu WebSocket) z `/api-docs/openapi.json`.
+Interaktywna dokumentacja Swagger UI (`/docs`, z poprawionym arkuszem `/docs/index.css`) ładująca pełną specyfikację OpenAPI 3 (wraz ze schematami `MatchDetails` dla 4 dyscyplin, schematem autoryzacji `bearer_auth` JWT, formatem błędów i skrótem protokołu WebSocket) z `/api-docs/openapi.json`.
 
 #### `POST /api/v1/auth/register` oraz `POST /api/v1/auth/login`
-Rejestruje nowe konto typera (`username`: `3..=40` znaków `[A-Za-z0-9_-]`, `email`, `password`: `8..=128` znaków) lub loguje istniejącego użytkownika po `identifier` (`username` albo `email`, bez rozróżniania wielkości liter). Hasła są hashowane algorytmem **Argon2id** w `spawn_blocking`, a kapitał startowy pochodzi wyłącznie z `USER_INITIAL_BANKROLL`. Zwracają `AuthResponse`:
-```json
-{
-  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "token_type": "Bearer",
-  "expires_in": 86400,
-  "user": {
-    "id": 1,
+Rejestruje nowe konto typera (`username`: `3..=40` znaków `[A-Za-z0-9_-]`, `email`, `password`: `8..=128` znaków) lub loguje istniejącego użytkownika po `identifier` (`username` albo `email`, bez rozróżniania wielkości liter). Hasła są hashowane algorytmem **Argon2id** w `spawn_blocking`, a kapitał startowy pochodzi wyłącznie z `USER_INITIAL_BANKROLL`.
+* **Request body (`POST /api/v1/auth/register`):**
+  ```json
+  {
     "username": "jan_typer",
     "email": "jan@example.com",
-    "role": "USER",
-    "initial_bankroll": 1000.0,
-    "current_bankroll": 1000.0,
-    "is_active": true,
-    "created_at": "2026-11-29T21:00:00Z",
-    "last_login_at": "2026-11-29T21:00:00Z"
+    "password": "SilneHaslo123!"
   }
-}
-```
+  ```
+* **Request body (`POST /api/v1/auth/login`):**
+  ```json
+  {
+    "identifier": "jan_typer",
+    "password": "SilneHaslo123!"
+  }
+  ```
+* **Odpowiedź (`AuthResponse` — `201 Created` / `200 OK`):**
+  ```json
+  {
+    "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+    "token_type": "Bearer",
+    "expires_in": 86400,
+    "user": {
+      "id": 1,
+      "username": "jan_typer",
+      "email": "jan@example.com",
+      "role": "USER",
+      "initial_bankroll": 1000.0,
+      "current_bankroll": 1000.0,
+      "is_active": true,
+      "created_at": "2026-11-29T21:00:00Z",
+      "last_login_at": "2026-11-29T21:00:00Z"
+    }
+  }
+  ```
 *(Błędy: `400 BAD_REQUEST` przy niepoprawnym formacie, `409 CONFLICT` przy zajętym `username`/`email`, `401 UNAUTHORIZED` przy złych danych logowania, `403 FORBIDDEN` dla konta z `is_active = FALSE`.)*
 
 #### `GET /api/v1/auth/me`, `POST /api/v1/auth/logout` oraz `POST /api/v1/auth/change-password`
@@ -490,7 +506,7 @@ Rozlicza wszystkie produkcyjne zakłady ze statusem `PENDING` zarówno dla agent
 
 #### `POST /api/v1/simulation/backtest`
 Uruchamia symulację historyczną w tle na w pełni izolowanych wirtualnych portfelach i zwraca `202 Accepted` z obiektem planu `BacktestPlan` (`run_id`, `season`, `sport`, `total_matches`, `total_days`, `bet_window_ms`, `initial_bankroll`, `estimated_seconds`).
-* **Walidacja i błędy:** `season` nie może być puste, opcjonalny `initial_bankroll` musi być dodatni z maks. 2 miejscami po przecinku (`400 Bad Request`); jeśli inny backtest aktualnie trwa → `409 Conflict`; jeśli dla wybranego sezonu/sportu brak meczów `FINISHED` z wyznaczonym zwycięzcą i kursami `MARKET_AVG` → `404 Not Found`. Symulacja nigdy nie modyfikuje produkcyjnych tabel `agents` ani `bets`.
+* **Walidacja i błędy:** `season` nie może być puste, opcjonalny `initial_bankroll` musi być dodatni z maks. 2 miejscami po przecinku (`400 Bad Request`); jeśli inny backtest aktualnie trwa → `409 Conflict`; jeśli dla wybranego sezonu/sportu brak meczów `FINISHED` z wyznaczonym zwycięzcą i kursami `MARKET_AVG` → `404 Not Found`. Symulacja nigdy nie modyfikuje produkcyjnych tabel `agents`, `bets`, `users` ani `user_bets`.
 * **Request body:**
   ```json
   {
@@ -565,14 +581,14 @@ Format koperty: `{"event": "...", "data": {...}}`.
 
 ## 6. Zmienne środowiskowe
 
-Wszystkie ustawienia aplikacji wczytywane są w `src/config.rs` (oraz w `src/main.rs` dla `RUST_LOG` i `docker-compose.yml` dla `BACKEND_IMAGE_TAG`). Gotowy szablon znajduje się w [`.env.example`](../.env.example) w katalogu głównym repozytorium.
+Wszystkie ustawienia aplikacji wczytywane są w `src/config.rs` (oraz w `src/main.rs` dla `RUST_LOG`; `docker-compose.yml` obsługuje dodatkowo `BACKEND_IMAGE_TAG` oraz podaje wartości domyślne dla `JWT_SECRET`, `JWT_TTL_HOURS`, `USER_INITIAL_BANKROLL` i `RUST_LOG`). Gotowy szablon znajduje się w [`.env.example`](../.env.example) w katalogu głównym repozytorium.
 
 | Zmienna | Wymagana | Domyślna wartość | Opis |
 | :--- | :--- | :--- | :--- |
 | `DATABASE_URL` | Tak | — | Adres połączenia z PostgreSQL |
 | `HOST` | Nie | `0.0.0.0` | Adres nasłuchu serwera Axum |
 | `PORT` | Nie | `3000` | Port serwera HTTP/WS |
-| `JWT_SECRET` | Nie *(zalecana)* | *(losowy per start)* | Sekret HMAC-SHA256 do podpisywania tokenów JWT (zalecane min. 32 znaki; brak wartości generuje losowy sekret na czas życia procesu z ostrzeżeniem w logach) |
+| `JWT_SECRET` | Nie *(zalecana)* | *(losowy per start)* | Sekret HMAC-SHA256 do podpisywania tokenów JWT (zalecane min. 32 znaki; przy bezpośrednim `cargo run` brak wartości generuje losowy sekret na czas życia procesu z ostrzeżeniem w logach; w `docker-compose.yml` domyślnie `dev-insecure-change-me-at-least-32-chars`) |
 | `JWT_TTL_HOURS` | Nie | `24` | Czas ważności tokenu JWT w godzinach (min. `1`) |
 | `USER_INITIAL_BANKROLL` | Nie | `1000.00` | Kapitał początkowy nadawany po stronie serwera nowym użytkownikom przy rejestracji (`> 0`, maks. 2 miejsca po przecinku) |
 | `RUST_LOG` | Nie | `backend=debug,tower_http=info,sqlx=warn` | Poziom logowania (`tracing`); w `docker-compose.yml` ustawiana na `info` |
@@ -643,7 +659,7 @@ BACKEND_IMAGE_TAG=prod docker compose up -d --no-build
 * [x] **Automatyczne wyliczanie kursów `MARKET_AVG` (`src/domain/odds.rs`):** Wdrożono wyliczanie kursów bukmacherskich w `POST /api/v1/predictions` na podstawie prawdopodobieństw modeli i marży `BOOKMAKER_MARGIN` (rynek `1X2` dla piłki i `12` dla koszykówki/tenisa/CS2, także dla meczów `FINISHED` pod backtester); opcjonalny web scraper kursów pozostaje kierunkiem rozwojowym.
 
 ### 3. Rozwój giełdy, typerów, API i backtestera
-* [x] **Interaktywna dokumentacja OpenAPI / Swagger UI (`src/api/docs.rs`):** Udostępniono `/docs` oraz `/api-docs/openapi.json` generowane automatycznie przez `utoipa`.
+* [x] **Interaktywna dokumentacja OpenAPI / Swagger UI (`src/api/docs.rs`):** Udostępniono `/docs` (wraz z arkuszem `/docs/index.css` i schematem `bearer_auth` JWT) oraz `/api-docs/openapi.json` generowane automatycznie przez `utoipa`.
 * [x] **Konta graczy (typerów) i ranking użytkowników:** Wdrożono migrację `202611290001_init_users_and_user_bets.sql`, rejestrację i logowanie (Argon2id + JWT `HS256` z dezaktywacją tokenów w `revoked_tokens` i `token_version`), role `USER`/`ADMIN`, obstawianie przez REST (`/api/v1/users/me/bets`), rozliczanie kuponów `user_bets` w `POST /api/v1/simulation/settle` oraz osobny publiczny ranking typerów (`GET /api/v1/users/leaderboard`).
 * [x] **Wirtualna symulacja portfela w backtesterze:** Backtester działa wyłącznie na izolowanych wirtualnych portfelach w pamięci (`BacktestStore`), z dedykowanymi endpointami wyników `GET /api/v1/simulation/backtest*` (bez modyfikowania bieżącego salda produkcyjnego agentów).
-* [ ] **Testy integracyjne z bazą PostgreSQL:** Rozbudowa testów w `tests/` o scenariusze bazodanowe (transakcje `place_bet`, rozliczenia `settle_matches`, `store_matches`).
+* [ ] **Testy integracyjne z bazą PostgreSQL:** Rozbudowa testów w `tests/` o scenariusze bazodanowe (transakcje `place_bet`/`place_user_bet`, rozliczenia `settle_matches`/`settle_user_matches`, `auth`/`revoked_tokens`, `store_matches`).

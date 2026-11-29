@@ -45,11 +45,16 @@ pub struct IngestStartedResponse {
 /// Ręczne uruchomienie importu danych sportowych (ETL) w tle.
 ///
 /// Natychmiast zwraca `202 Accepted` i wykonuje synchronizację asynchronicznie:
-/// * `football`: `football-data.co.uk` (Top 5 lig + `fixtures.csv`), opcjonalnie Football-Data.org v4 oraz `clubelo.com` (`D - 1`, `/Fixtures` i skalibrowany backfill `EloRatings.csv`),
-/// * `basketball`: `stats.nba.com` (`Base` + `Advanced`), opcjonalnie BALLDONTLIE (`v1/games`) i TheSportsDB (Euroliga),
-/// * `tennis`: archiwum Sackmanna (`history=true`) + ESPN Scoreboard (single ATP/WTA),
-/// * `cs2`: PandaScore Free (`/csgo/*` + składy turniejowe) + Kaggle CSV (`ektarr/counter-strike-pro-matches`, kontrola wersji i cache `data/cs2_games.csv`),
-/// * `all`: uruchamia kolejno wszystkie 4 dyscypliny.
+///
+/// * **`football`** — football-data.co.uk (Top 5 lig + fixtures.csv), opcjonalnie Football-Data.org v4 oraz clubelo.com (D - 1, /Fixtures i skalibrowany backfill EloRatings.csv).
+///
+/// * **`basketball`** — stats.nba.com (Base + Advanced), opcjonalnie BALLDONTLIE (v1/games) i TheSportsDB (Euroliga).
+///
+/// * **`tennis`** — archiwum Sackmanna (przy history=true) + ESPN Scoreboard (single ATP/WTA).
+///
+/// * **`cs2`** — PandaScore Free (/csgo/* + składy turniejowe) + Kaggle CSV (ektarr/counter-strike-pro-matches, kontrola wersji i cache data/cs2_games.csv).
+///
+/// * **`all`** — uruchamia kolejno wszystkie 4 dyscypliny.
 #[utoipa::path(
     post,
     path = "/api/v1/ingest/{sport}",

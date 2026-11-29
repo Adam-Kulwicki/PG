@@ -46,12 +46,13 @@ pub fn validate_probabilities(home: Decimal, draw: Decimal, away: Decimal) -> Ap
 
 /// Zapis predykcji modelu ML, wyliczenie kursów `MARKET_AVG` i rozgłoszenie okazji.
 ///
-/// * Automatycznie rejestruje model po parze `(model_name, model_version)` (domyślna wersja `"1.0"`)
-///   i wykonuje upsert predykcji po `(match_id, model_id)`.
-/// * Waliduje prawdopodobieństwa: każde w `[0, 1]`, suma `prob_home + prob_draw + prob_away` w `1.0 ± 0.01`.
-/// * Automatycznie wylicza i zapisuje kurs `MARKET_AVG` z marżą `BOOKMAKER_MARGIN` (rynek `1X2` dla `FOOTBALL`,
-///   rynek `12` z `odds_draw = null` dla `BASKETBALL`, `TENNIS` i `CS2`) — także dla meczów `FINISHED` pod backtester.
-/// * Dla meczów o statusie `SCHEDULED` publikuje zdarzenie `MATCH_OPPORTUNITY` do wszystkich agentów na `/ws/agent`.
+/// * Automatycznie rejestruje model po parze (model_name, model_version — domyślnie "1.0") i wykonuje upsert predykcji po (match_id, model_id).
+///
+/// * Waliduje prawdopodobieństwa: każde w przedziale [0, 1], suma prob_home + prob_draw + prob_away w 1.0 ± 0.01.
+///
+/// * Wylicza i zapisuje kurs `MARKET_AVG` z marżą BOOKMAKER_MARGIN (rynek 1X2 dla FOOTBALL, rynek 12 z odds_draw = null dla BASKETBALL, TENNIS i CS2) — także dla meczów FINISHED pod backtester.
+///
+/// * Dla meczów o statusie `SCHEDULED` publikuje zdarzenie `MATCH_OPPORTUNITY` do wszystkich agentów na /ws/agent.
 #[utoipa::path(
     post,
     path = "/api/v1/predictions",

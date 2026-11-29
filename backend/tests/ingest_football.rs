@@ -12,7 +12,8 @@ use backend::{
             parse_clubelo_home_rankings, parse_clubelo_team_page_history, parse_football_data,
             parse_football_data_for_league, parse_football_data_uk_csv,
             parse_football_data_uk_fixtures_csv, parse_football_season_year,
-            resolve_historical_team_elo, ClubEloArchiveMap, ClubEloPoint, TOP5_LEAGUES,
+            resolve_historical_team_elo, should_fetch_clubelo_team_page, ClubEloArchiveMap,
+            ClubEloPoint, TOP5_LEAGUES,
         },
         merge_existing_match, merge_match_details, short_season_label, winner_from_scores,
         ExistingMatchRow, IngestedMatch, IngestedParticipant,
@@ -299,6 +300,18 @@ fn parses_clubelo_html_and_enforces_day_minus_one() {
     assert_eq!(pre.away_elo, Some(1735.0));
     assert_eq!(pre.elo_diff, Some(77.0));
     assert!((pre.clubelo_prob_home.unwrap() - 0.449).abs() < 1e-9);
+
+    // Gdy bieżący ranking ze strony głównej jest dostępny, odpytujemy tylko kluby w nim obecne;
+    // dla nieobecnych (np. spadkowiczów jak Bordeaux) pomijamy request i przechodzimy do archiwum.
+    assert!(should_fetch_clubelo_team_page("Arsenal FC", &rankings));
+    assert!(!should_fetch_clubelo_team_page(
+        "FC Girondins de Bordeaux",
+        &rankings
+    ));
+    assert!(should_fetch_clubelo_team_page(
+        "FC Girondins de Bordeaux",
+        &HashMap::new()
+    ));
 }
 
 /// Normalizacja nazw drużyn i lig Top 5 oraz konfiguracja `FootballIngestSource`.

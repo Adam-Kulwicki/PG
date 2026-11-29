@@ -387,6 +387,18 @@ fn existing_pre_match_elo(details: &MatchDetails) -> Option<&FootballPreMatchElo
     }
 }
 
+/// Czy warto odpytywać stronę `clubelo.com/{slug}` dla wskazanego klubu.
+///
+/// Gdy bieżący ranking ze strony głównej (`current_rankings`) został pobrany i nie zawiera klubu
+/// (np. drużyna spadła poza ligi śledzone na bieżąco), podstrona `clubelo.com/{slug}` zwraca
+/// przekierowanie `302 -> /`. Pomijamy wtedy zbędny request i oddajemy obsługę do archiwum `EloRatings.csv`.
+pub fn should_fetch_clubelo_team_page(
+    canonical_name: &str,
+    current_rankings: &HashMap<String, (f64, Option<i32>)>,
+) -> bool {
+    current_rankings.is_empty() || current_rankings.contains_key(canonical_name)
+}
+
 /// Wyznacza przedmeczowy rating Elo drużyny dla meczu historycznego (`D - 1`):
 /// najpierw z wykresu live `clubelo.com/{slug}` (wraz z bieżącym rankingiem), a w razie
 /// braku pokrycia z skalibrowanego archiwum `EloRatings.csv` (z `rank = None`, bez wycieku rankingu).
@@ -543,6 +555,15 @@ pub async fn enrich_matches_with_clubelo(
                 club_histories.insert(canonical, Vec::new());
                 continue;
             };
+            if !should_fetch_clubelo_team_page(&canonical, &current_rankings) {
+                tracing::debug!(
+                    team = %canonical,
+                    club = slug,
+                    "ClubElo: klub nieobecny w bieżącym rankingu live – pomijam zapytanie o stronę klubu (fallback do archiwum)"
+                );
+                club_histories.insert(canonical, Vec::new());
+                continue;
+            }
             if fetched_any_club {
                 tokio::time::sleep(CLUBELO_REQUEST_DELAY).await;
             }

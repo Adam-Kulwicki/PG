@@ -1,4 +1,8 @@
-use axum::Router;
+use axum::{
+    http::{header::CONTENT_TYPE, StatusCode},
+    response::IntoResponse,
+    Router,
+};
 use serde_json::Value;
 use utoipa::OpenApi;
 
@@ -139,4 +143,27 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
 #[test]
 fn swagger_ui_merges_into_axum_router() {
     let _: Router<()> = Router::new().merge(backend::api::docs::swagger_ui());
+}
+
+#[tokio::test]
+async fn swagger_custom_css_fixes_markdown_code_spacing() {
+    let response = backend::api::docs::swagger_custom_css()
+        .await
+        .into_response();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("text/css; charset=utf-8")
+    );
+
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("odczyt treści CSS nie może się nie udać");
+    let css = std::str::from_utf8(&body).expect("CSS musi być poprawnym UTF-8");
+    assert!(css.contains(".renderedMarkdown code"));
+    assert!(css.contains("padding: 1px 6px"));
+    assert!(css.contains("line-height: 1.75"));
 }

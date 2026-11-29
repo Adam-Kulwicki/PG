@@ -1,8 +1,81 @@
 // src/api/docs.rs
 //! Specyfikacja OpenAPI 3 i interaktywny Swagger UI (`/docs`).
 
+use axum::{
+    http::{header::CONTENT_TYPE, StatusCode},
+    response::IntoResponse,
+    routing::get,
+    Router,
+};
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
+
+/// Nadpisanie `index.css` ładowanego przez Swagger UI po `swagger-ui.css`.
+///
+/// Domyślny arkusz Swagger UI 5 ustawia dla inline `<code>` duży pionowy `padding: 5px 7px`
+/// bez zwiększenia `line-height` w `p`/`li`, przez co etykiety kodu nachodzą na sąsiednie
+/// wiersze (szczególnie w trybie ciemnym).
+pub const SWAGGER_CUSTOM_CSS: &str = r#"html {
+    box-sizing: border-box;
+    overflow: -moz-scrollbars-vertical;
+    overflow-y: scroll;
+}
+
+*,
+*:before,
+*:after {
+    box-sizing: inherit;
+}
+
+body {
+    margin: 0;
+    background: #fafafa;
+}
+
+.swagger-ui .markdown p,
+.swagger-ui .renderedMarkdown p,
+.swagger-ui .markdown li,
+.swagger-ui .renderedMarkdown li {
+    line-height: 1.75;
+}
+
+.swagger-ui .markdown li,
+.swagger-ui .renderedMarkdown li {
+    margin-bottom: 0.4em;
+}
+
+.swagger-ui .markdown code,
+.swagger-ui .renderedMarkdown code {
+    padding: 1px 6px;
+    font-size: 0.9em;
+    line-height: 1.4;
+    vertical-align: baseline;
+}
+
+.swagger-ui .markdown pre > code,
+.swagger-ui .renderedMarkdown pre > code {
+    padding: 10px 12px;
+    line-height: 1.5;
+}
+
+.swagger-ui .markdown table,
+.swagger-ui .renderedMarkdown table {
+    border-collapse: collapse;
+    margin: 0.75em 0 1em;
+    width: 100%;
+}
+
+.swagger-ui .markdown th,
+.swagger-ui .renderedMarkdown th,
+.swagger-ui .markdown td,
+.swagger-ui .renderedMarkdown td {
+    padding: 6px 10px;
+    text-align: left;
+    vertical-align: top;
+    line-height: 1.55;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+}
+"#;
 
 /// Główna definicja OpenAPI 3 dla REST API B.A.N.K.R.U.T.
 #[derive(OpenApi)]
@@ -121,7 +194,19 @@ use utoipa_swagger_ui::SwaggerUi;
 )]
 pub struct ApiDoc;
 
-/// Zwraca router Swagger UI pod `/docs` powiązany ze specyfikacją `/api-docs/openapi.json`.
-pub fn swagger_ui() -> SwaggerUi {
-    SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi())
+/// Zwraca niestandardowy arkusz `/docs/index.css` poprawiający renderowanie Markdown w Swagger UI.
+pub async fn swagger_custom_css() -> impl IntoResponse {
+    (
+        StatusCode::OK,
+        [(CONTENT_TYPE, "text/css; charset=utf-8")],
+        SWAGGER_CUSTOM_CSS,
+    )
+}
+
+/// Zwraca router Swagger UI pod `/docs` powiązany ze specyfikacją `/api-docs/openapi.json`
+/// oraz poprawionym arkuszem `/docs/index.css`.
+pub fn swagger_ui() -> Router {
+    Router::new()
+        .route("/docs/index.css", get(swagger_custom_css))
+        .merge(SwaggerUi::new("/docs").url("/api-docs/openapi.json", ApiDoc::openapi()))
 }

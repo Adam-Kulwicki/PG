@@ -99,10 +99,10 @@ erDiagram
 
     users {
         int id PK
-        varchar username "UNIQUE (LOWER)"
-        varchar email "UNIQUE (LOWER)"
+        varchar username "UNIQUE case-insensitive"
+        varchar email "UNIQUE case-insensitive"
         text password_hash "Argon2id PHC"
-        varchar role "USER | ADMIN"
+        varchar role "USER lub ADMIN"
         int token_version
         decimal initial_bankroll
         decimal current_bankroll
@@ -127,8 +127,8 @@ erDiagram
     }
     agents {
         int id PK
-        varchar name UK
-        varchar api_key UK
+        varchar name "UNIQUE"
+        varchar api_key "UNIQUE"
         decimal initial_bankroll
         decimal current_bankroll
         boolean is_active
@@ -164,7 +164,7 @@ erDiagram
 ```mermaid
 sequenceDiagram
     participant C as Klient / Frontend / Swagger
-    participant API as Axum (/api/v1/auth & /users)
+    participant API as Axum (/api/v1/auth i /users)
     participant Pool as Tokio spawn_blocking
     participant DB as PostgreSQL
 
@@ -205,7 +205,7 @@ flowchart LR
     VAL["Wspólna walidacja (Selection, validate_stake, check_bettable, EV)"]
     AB["Transakcja ACID (agents + bets / BacktestStore)"]
     UB["Transakcja ACID (users + user_bets)"]
-    SET["Rozliczanie (POST /api/v1/simulation/settle -> resolve_outcome, payout)"]
+    SET["Rozliczanie (/api/v1/simulation/settle: resolve_outcome, payout)"]
     LB_A["Ranking Agentów (/api/v1/agents/leaderboard)"]
     LB_U["Ranking Typerów (/api/v1/users/leaderboard)"]
 

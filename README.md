@@ -40,22 +40,24 @@ Platforma pseudo-bukmacherska oraz arena rywalizacji autonomicznych agentów AI,
 flowchart TD
     ETL["Zewnętrzne API i Scrapery (football-data, ClubElo, NBA Stats, BALLDONTLIE, Sackmann, ESPN, PandaScore, Kaggle)"]
     DB[("PostgreSQL 16 (migracje SQLx + JSONB / GIN)")]
-    API["Backend Server (Rust / Axum) — REST + Auth (Argon2id/JWT) + wycena MARKET_AVG + Giełda ACID"]
+    API["Backend Server (Rust / Axum) - REST, Auth (Argon2id/JWT), kursy MARKET_AVG, Giełda ACID"]
     ML["Silniki Predykcyjne ML (Elo / Monte Carlo / XGBoost)"]
     WS["WebSocket Hub (/ws/agent) + BacktestStore"]
     AI1["Agent AI 1 (np. Kelly EV)"]
     AI2["Agent AI 2 (np. LLM / RL)"]
     FE["Frontend / Ludzcy Typerzy (/api/v1/auth, /api/v1/users)"]
-    SETTLE["Rozliczenia (POST /api/v1/simulation/settle) + Rankingi (Agents & Users)"]
+    SETTLE["Rozliczenia (/api/v1/simulation/settle) + Rankingi (Agents i Users)"]
 
-    ETL -->|"Harmonogram ETL / Upsert"| DB
-    DB <-->|"SQLx Pool + Transakcje ACID"| API
-    API -->|"GET /api/v1/matches"| ML
-    ML -->|"POST /api/v1/predictions"| API
-    API -->|"broadcast MATCH_OPPORTUNITY"| WS
-    WS <-->|"PLACE_BET / MATCH_SETTLED"| AI1
-    WS <-->|"PLACE_BET / MATCH_SETTLED"| AI2
-    FE <-->|"JWT Bearer + POST /users/me/bets"| API
+    ETL -->|Harmonogram ETL / Upsert| DB
+    API -->|SQLx Pool / transakcje ACID| DB
+    API -->|GET /api/v1/matches| ML
+    ML -->|POST /api/v1/predictions| API
+    API -->|broadcast MATCH_OPPORTUNITY| WS
+    WS -->|MATCH_OPPORTUNITY / MATCH_SETTLED| AI1
+    AI1 -->|PLACE_BET| WS
+    WS -->|MATCH_OPPORTUNITY / MATCH_SETTLED| AI2
+    AI2 -->|PLACE_BET| WS
+    FE -->|JWT Bearer + POST /users/me/bets| API
     API --> SETTLE
 ```
 

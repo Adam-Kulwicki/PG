@@ -29,6 +29,9 @@ services:
       HOST: 0.0.0.0
       PORT: 3000
       RUST_LOG: info
+      JWT_SECRET: ${JWT_SECRET:-dev-insecure-change-me-at-least-32-chars}
+      JWT_TTL_HOURS: ${JWT_TTL_HOURS:-24}
+      USER_INITIAL_BANKROLL: ${USER_INITIAL_BANKROLL:-1000.00}
     ports:
       - "3000:3000"
     volumes:

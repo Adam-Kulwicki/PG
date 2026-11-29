@@ -3,10 +3,34 @@
 
 use std::env;
 
+use argon2::password_hash::rand_core::{OsRng, RngCore};
 use rust_decimal::Decimal;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
 use crate::domain::odds::default_bookmaker_margin;
+
+/// Domyślny czas ważności tokenu JWT w godzinach (`JWT_TTL_HOURS`).
+pub const DEFAULT_JWT_TTL_HOURS: u64 = 24;
+
+/// Minimalna zalecana długość sekretu `JWT_SECRET` (w bajtach/znakach).
+pub const MIN_RECOMMENDED_JWT_SECRET_LEN: usize = 32;
+
+/// Domyślny kapitał początkowy nadawany nowym użytkownikom przy rejestracji (`USER_INITIAL_BANKROLL`).
+pub fn default_user_initial_bankroll() -> Decimal {
+    Decimal::from(1000)
+}
+
+/// Generuje bezpieczny losowy 32-bajtowy sekret (64 znaki hex) jako fallback, gdy brak `JWT_SECRET`.
+fn generate_ephemeral_jwt_secret() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let mut out = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
 
 /// Domyślny katalog zapisu dziennych plików logów (`LOG_DIR`).
 pub const DEFAULT_LOG_DIR: &str = "logs";
@@ -178,6 +202,12 @@ pub struct Config {
     pub thesportsdb_euroleague_id: Option<String>,
     /// Marża bukmacherska stosowana przy wyliczaniu kursów `MARKET_AVG` (`BOOKMAKER_MARGIN`, domyślnie `0.05`).
     pub bookmaker_margin: Decimal,
+    /// Sekret HMAC-SHA256 do podpisywania tokenów JWT (`JWT_SECRET`).
+    pub jwt_secret: String,
+    /// Czas ważności tokenu JWT w godzinach (`JWT_TTL_HOURS`, domyślnie `24`, min. `1`).
+    pub jwt_ttl_hours: u64,
+    /// Kapitał startowy nadawany nowym użytkownikom po stronie serwera (`USER_INITIAL_BANKROLL`, domyślnie `1000.00`).
+    pub user_initial_bankroll: Decimal,
 }
 
 /// Wczytuje listę wartości rozdzielonych przecinkami; puste i niepoprawne elementy są pomijane.
@@ -304,6 +334,53 @@ impl Config {
             None => default_bookmaker_margin(),
         };
 
+        let jwt_secret = match env_non_empty("JWT_SECRET") {
+            Some(secret) => {
+                if secret.len() < MIN_RECOMMENDED_JWT_SECRET_LEN {
+                    tracing::warn!(
+                        len = secret.len(),
+                        min_recommended = MIN_RECOMMENDED_JWT_SECRET_LEN,
+                        "JWT_SECRET jest krótszy niż zalecane 32 znaki – ustaw silniejszy sekret w .env"
+                    );
+                }
+                secret
+            }
+            None => {
+                tracing::warn!(
+                    "Brak zmiennej JWT_SECRET – wygenerowano jednorazowy losowy sekret (tokeny JWT wygasną po restarcie serwera)"
+                );
+                generate_ephemeral_jwt_secret()
+            }
+        };
+
+        let jwt_ttl_hours = match env_non_empty("JWT_TTL_HOURS") {
+            Some(raw) => match raw.parse::<u64>() {
+                Ok(hours) if hours >= 1 => hours,
+                _ => {
+                    tracing::warn!(
+                        value = %raw,
+                        "Niepoprawna wartość JWT_TTL_HOURS (oczekiwano liczby >= 1) – używam 24"
+                    );
+                    DEFAULT_JWT_TTL_HOURS
+                }
+            },
+            None => DEFAULT_JWT_TTL_HOURS,
+        };
+
+        let user_initial_bankroll = match env_non_empty("USER_INITIAL_BANKROLL") {
+            Some(raw) => match raw.parse::<Decimal>() {
+                Ok(val) if val > Decimal::ZERO && val.round_dp(2) == val => val,
+                _ => {
+                    tracing::warn!(
+                        value = %raw,
+                        "Niepoprawna wartość USER_INITIAL_BANKROLL (oczekiwano > 0, maks. 2 miejsca po przecinku) – używam 1000.00"
+                    );
+                    default_user_initial_bankroll()
+                }
+            },
+            None => default_user_initial_bankroll(),
+        };
+
         Self {
             ingest_enabled,
             ingest_interval_minutes,
@@ -320,6 +397,9 @@ impl Config {
             ingest_tennis_tours,
             thesportsdb_euroleague_id: env_non_empty("THESPORTSDB_EUROLEAGUE_ID"),
             bookmaker_margin,
+            jwt_secret,
+            jwt_ttl_hours,
+            user_initial_bankroll,
             database_url,
             host,
             port,

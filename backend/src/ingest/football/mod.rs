@@ -27,7 +27,7 @@ use crate::{
 pub use clubelo::{
     build_pre_match_elo, enrich_matches_with_clubelo, lookup_pre_match_elo_point,
     parse_clubelo_fixtures_html, parse_clubelo_home_rankings, parse_clubelo_team_page_history,
-    resolve_historical_team_elo, ClubEloPoint,
+    resolve_historical_team_elo, should_fetch_clubelo_team_page, ClubEloPoint,
 };
 pub use clubelo_archive::{
     collect_live_calibration_samples, compute_league_calibration_offsets,

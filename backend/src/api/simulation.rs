@@ -36,9 +36,15 @@ pub fn router() -> Router<AppState> {
 /// Wynik rozliczenia zaległych kuponów (`POST /api/v1/simulation/settle`).
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SettleResponse {
-    /// Łączna liczba rozliczonych kuponów (`WON`, `LOST` lub `VOID`).
+    /// Łączna liczba rozliczonych kuponów (agentów AI i ludzkich typerów: `WON`, `LOST` lub `VOID`).
     #[schema(example = 12)]
     pub settled_bets: usize,
+    /// Liczba rozliczonych kuponów agentów AI (`bets`).
+    #[schema(example = 8)]
+    pub settled_agent_bets: usize,
+    /// Liczba rozliczonych kuponów ludzkich typerów (`user_bets`).
+    #[schema(example = 4)]
+    pub settled_user_bets: usize,
 }
 
 /// Opcjonalny filtr po agencie dla `GET /api/v1/simulation/backtest/runs/{run_id}/bets`.
@@ -53,24 +59,28 @@ pub struct BacktestBetsQuery {
 /// Rozliczenie wszystkich nierozliczonych kuponów produkcyjnych.
 ///
 /// Przetwarza wszystkie zakłady ze statusem `PENDING` dla meczów o statusie `FINISHED` lub `CANCELLED`
-/// (wygrane `WON`, przegrane `LOST` oraz zwroty `VOID`), aktualizuje salda w tabeli `agents`
-/// (każdy mecz w osobnej transakcji ACID) i publikuje zdarzenia `MATCH_SETTLED` przez WebSocket.
+/// zarówno dla agentów AI (`bets`), jak i ludzkich typerów (`user_bets`), aktualizuje salda w tabelach
+/// `agents` i `users` (każdy mecz w osobnej transakcji ACID) oraz publikuje zdarzenia `MATCH_SETTLED` przez WebSocket.
 #[utoipa::path(
     post,
     path = "/api/v1/simulation/settle",
     tag = "Simulation",
     responses(
-        (status = 200, description = "Liczba rozliczonych zakładów", body = SettleResponse),
+        (status = 200, description = "Liczba rozliczonych zakładów agentów AI i użytkowników", body = SettleResponse),
         (status = 500, description = "Błąd bazy danych", body = crate::error::ErrorResponse)
     )
 )]
 pub async fn settle(State(state): State<AppState>) -> AppResult<Json<SettleResponse>> {
-    let settled = settlement::settle_matches(&state.db, None).await?;
-    let count = settled.len();
-    settlement::publish(&state.ws_tx, settled);
+    let settled_agents = settlement::settle_matches(&state.db, None).await?;
+    let settled_agent_bets = settled_agents.len();
+    settlement::publish(&state.ws_tx, settled_agents);
+
+    let settled_user_bets = settlement::settle_user_matches(&state.db, None).await?;
 
     Ok(Json(SettleResponse {
-        settled_bets: count,
+        settled_bets: settled_agent_bets + settled_user_bets,
+        settled_agent_bets,
+        settled_user_bets,
     }))
 }
 

@@ -7,10 +7,13 @@ use sqlx::{FromRow, PgPool};
 
 use crate::{
     domain::backtester::{BacktestAgentSeed, VirtualBet},
-    error::{AppError, AppResult},
-    models::bet::Bet,
+    error::{map_db_unique_error, AppError, AppResult},
+    models::{bet::Bet, user::UserBet},
     state::AppState,
 };
+
+/// Maksymalna długość opcjonalnej notatki do kuponu typera.
+pub const MAX_BET_NOTE_LEN: usize = 500;
 
 /// Typ zakładu: zwycięstwo gospodarza, remis lub zwycięstwo gościa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,11 +52,31 @@ pub enum PlacedBetRecord {
     Backtest(VirtualBet),
 }
 
-/// Wynik pomyślnie przyjętego zakładu.
+/// Wynik pomyślnie przyjętego zakładu agenta.
 #[derive(Debug, Clone)]
 pub struct PlacedBet {
     pub bet: PlacedBetRecord,
     pub new_bankroll: Decimal,
+}
+
+/// Wynik pomyślnie przyjętego zakładu ludzkiego typera (`user_bets`).
+#[derive(Debug, Clone)]
+pub struct PlacedUserBet {
+    pub bet: UserBet,
+    pub new_bankroll: Decimal,
+}
+
+/// Waliduje stawkę kuponu (`> 0`, maks. 2 miejsca po przecinku).
+pub fn validate_stake(stake: Decimal) -> AppResult<()> {
+    if stake <= Decimal::ZERO {
+        return Err(AppError::BadRequest("Stawka musi być dodatnia".to_string()));
+    }
+    if stake.round_dp(2) != stake {
+        return Err(AppError::BadRequest(
+            "Stawka może mieć maksymalnie 2 miejsca po przecinku".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, FromRow)]
@@ -170,6 +193,64 @@ async fn place_backtest_bet(
     })
 }
 
+/// Pobiera i blokuje współdzielenie (`FOR SHARE`) mecz z kursem `MARKET_AVG`,
+/// sprawdzając, czy można na niego przyjąć zakład produkcyjny dla podanego `selection`.
+async fn fetch_live_bettable_odds(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    match_id: i32,
+    selection: Selection,
+) -> AppResult<Decimal> {
+    let m = sqlx::query_as::<_, BettableMatch>(
+        r#"
+        SELECT m.status, m.match_date, o.odds_home, o.odds_draw, o.odds_away
+        FROM matches m
+        LEFT JOIN match_odds o ON o.match_id = m.id AND o.bookmaker = 'MARKET_AVG'
+        WHERE m.id = $1
+        FOR SHARE OF m
+        "#,
+    )
+    .bind(match_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("Mecz o ID {} nie istnieje", match_id)))?;
+
+    check_bettable(&m.status, m.match_date, Utc::now(), false)?;
+
+    match selection {
+        Selection::Home => m.odds_home,
+        Selection::Draw => m.odds_draw,
+        Selection::Away => m.odds_away,
+    }
+    .ok_or_else(|| {
+        AppError::BetRejected(format!(
+            "brak kursu dla typu {} w tym meczu",
+            selection.as_str()
+        ))
+    })
+}
+
+/// Wylicza wartość oczekiwaną `EV` na podstawie średniej predykcji modeli dla meczu.
+async fn compute_match_ev(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    match_id: i32,
+    selection: Selection,
+    odds: Decimal,
+) -> AppResult<Option<Decimal>> {
+    let (avg_home, avg_draw, avg_away): (Option<Decimal>, Option<Decimal>, Option<Decimal>) =
+        sqlx::query_as(
+            "SELECT AVG(prob_home), AVG(prob_draw), AVG(prob_away) FROM predictions WHERE match_id = $1",
+        )
+        .bind(match_id)
+        .fetch_one(&mut **tx)
+        .await?;
+    let prob = match selection {
+        Selection::Home => avg_home,
+        Selection::Draw => avg_draw,
+        Selection::Away => avg_away,
+    };
+    Ok(prob.map(|p| expected_value(p, odds)))
+}
+
 /// Przyjmuje zakład agenta:
 /// * dla otwartego meczu backtestu — w izolowanym wirtualnym portfelu w pamięci (`BacktestStore`),
 /// * w trybie produkcyjnym — w transakcji PostgreSQL z blokadą `SELECT ... FOR UPDATE`.
@@ -182,15 +263,7 @@ pub async fn place_bet(
     reasoning: Option<String>,
 ) -> AppResult<PlacedBet> {
     let selection = Selection::parse(selection)?;
-
-    if stake <= Decimal::ZERO {
-        return Err(AppError::BadRequest("Stawka musi być dodatnia".to_string()));
-    }
-    if stake.round_dp(2) != stake {
-        return Err(AppError::BadRequest(
-            "Stawka może mieć maksymalnie 2 miejsca po przecinku".to_string(),
-        ));
-    }
+    validate_stake(stake)?;
 
     if state.backtest.is_match_open(match_id).await {
         return place_backtest_bet(state, agent_id, match_id, selection, stake, reasoning).await;
@@ -211,33 +284,7 @@ pub async fn place_bet(
     }
 
     // 2. Mecz + kursy (blokada współdzielona – status nie zmieni się w trakcie transakcji)
-    let m = sqlx::query_as::<_, BettableMatch>(
-        r#"
-        SELECT m.status, m.match_date, o.odds_home, o.odds_draw, o.odds_away
-        FROM matches m
-        LEFT JOIN match_odds o ON o.match_id = m.id AND o.bookmaker = 'MARKET_AVG'
-        WHERE m.id = $1
-        FOR SHARE OF m
-        "#,
-    )
-    .bind(match_id)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Mecz o ID {} nie istnieje", match_id)))?;
-
-    check_bettable(&m.status, m.match_date, Utc::now(), false)?;
-
-    let odds = match selection {
-        Selection::Home => m.odds_home,
-        Selection::Draw => m.odds_draw,
-        Selection::Away => m.odds_away,
-    }
-    .ok_or_else(|| {
-        AppError::BetRejected(format!(
-            "brak kursu dla typu {} w tym meczu",
-            selection.as_str()
-        ))
-    })?;
+    let odds = fetch_live_bettable_odds(&mut tx, match_id, selection).await?;
 
     // Jeden zakład danego agenta na dany mecz (portfel zablokowany, więc brak wyścigu)
     let already: Option<(i32,)> =
@@ -261,19 +308,7 @@ pub async fn place_bet(
     }
 
     // EV wg średniej z predykcji wszystkich modeli (jeśli istnieją)
-    let (avg_home, avg_draw, avg_away): (Option<Decimal>, Option<Decimal>, Option<Decimal>) =
-        sqlx::query_as(
-            "SELECT AVG(prob_home), AVG(prob_draw), AVG(prob_away) FROM predictions WHERE match_id = $1",
-        )
-        .bind(match_id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let prob = match selection {
-        Selection::Home => avg_home,
-        Selection::Draw => avg_draw,
-        Selection::Away => avg_away,
-    };
-    let ev = prob.map(|p| expected_value(p, odds));
+    let ev = compute_match_ev(&mut tx, match_id, selection, odds).await?;
 
     // 4. Zapis kuponu i debet portfela
     let bet = sqlx::query_as::<_, Bet>(
@@ -316,6 +351,114 @@ pub async fn place_bet(
         bet: PlacedBetRecord::Live(bet),
         new_bankroll,
     })
+}
+
+/// Przyjmuje produkcyjny zakład ludzkiego typera w transakcji ACID PostgreSQL (`users` / `user_bets`).
+/// Ludzcy gracze obstawiają wyłącznie rzeczywiste nadchodzące mecze `SCHEDULED` (bez udziału w backteście).
+pub async fn place_user_bet(
+    state: &AppState,
+    user_id: i32,
+    match_id: i32,
+    selection: &str,
+    stake: Decimal,
+    note: Option<String>,
+) -> AppResult<PlacedUserBet> {
+    let selection = Selection::parse(selection)?;
+    validate_stake(stake)?;
+
+    let cleaned_note = note.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
+    if let Some(ref text) = cleaned_note {
+        if text.chars().count() > MAX_BET_NOTE_LEN {
+            return Err(AppError::BadRequest(format!(
+                "Notatka do kuponu może mieć maksymalnie {MAX_BET_NOTE_LEN} znaków"
+            )));
+        }
+    }
+
+    let mut tx = state.db.begin().await?;
+
+    // 1. Blokada portfela użytkownika na czas transakcji (serializuje równoległe zakłady)
+    let (bankroll, is_active): (Decimal, bool) =
+        sqlx::query_as("SELECT current_bankroll, is_active FROM users WHERE id = $1 FOR UPDATE")
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| {
+                AppError::NotFound(format!("Użytkownik o ID {} nie istnieje", user_id))
+            })?;
+
+    if !is_active {
+        return Err(AppError::Forbidden(
+            "Konto użytkownika jest nieaktywne".to_string(),
+        ));
+    }
+
+    // 2. Mecz + zamrożony kurs `MARKET_AVG`
+    let odds = fetch_live_bettable_odds(&mut tx, match_id, selection).await?;
+
+    // Jeden zakład danego użytkownika na ten sam mecz
+    let already: Option<(i32,)> =
+        sqlx::query_as("SELECT id FROM user_bets WHERE user_id = $1 AND match_id = $2")
+            .bind(user_id)
+            .bind(match_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if already.is_some() {
+        return Err(AppError::BetRejected(
+            "użytkownik postawił już zakład na ten mecz".to_string(),
+        ));
+    }
+
+    // 3. Weryfikacja salda
+    if bankroll < stake {
+        return Err(AppError::InsufficientFunds {
+            required: stake.to_string(),
+            available: bankroll.to_string(),
+        });
+    }
+
+    // EV wg średniej z predykcji modeli (jeśli istnieją)
+    let ev = compute_match_ev(&mut tx, match_id, selection, odds).await?;
+
+    // 4. Zapis kuponu i debet portfela
+    let bet = sqlx::query_as::<_, UserBet>(
+        r#"
+        INSERT INTO user_bets (user_id, match_id, bet_selection, stake, odds_taken, expected_value, note)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING *
+        "#,
+    )
+    .bind(user_id)
+    .bind(match_id)
+    .bind(selection.as_str())
+    .bind(stake)
+    .bind(odds)
+    .bind(ev)
+    .bind(cleaned_note)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(map_db_unique_error)?;
+
+    let (new_bankroll,): (Decimal,) = sqlx::query_as(
+        "UPDATE users SET current_bankroll = current_bankroll - $2, updated_at = NOW() WHERE id = $1 RETURNING current_bankroll",
+    )
+    .bind(user_id)
+    .bind(stake)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        user_id,
+        match_id,
+        selection = selection.as_str(),
+        %stake,
+        %odds,
+        "Zakład użytkownika przyjęty"
+    );
+
+    Ok(PlacedUserBet { bet, new_bankroll })
 }
 
 /// Aktualne produkcyjne saldo portfela agenta w bazie danych.

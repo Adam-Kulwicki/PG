@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     error::AppResult,
-    models::bet::Bet,
+    models::{bet::Bet, user::UserBet},
     ws::protocol::{ServerMessage, WsEnvelope},
 };
 
@@ -170,6 +170,79 @@ async fn settle_match(db: &PgPool, match_id: i32) -> AppResult<Vec<SettledBet>> 
 
     tx.commit().await?;
     Ok(events)
+}
+
+/// Rozlicza wszystkie nierozliczone zakłady ludzkich typerów (`user_bets`)
+/// dla zakończonych lub odwołanych meczów. Każdy mecz rozliczany jest w osobnej transakcji ACID.
+pub async fn settle_user_matches(db: &PgPool, only_matches: Option<&[i32]>) -> AppResult<usize> {
+    let match_ids: Vec<(i32,)> = sqlx::query_as(
+        r#"
+        SELECT DISTINCT m.id
+        FROM matches m
+        JOIN user_bets b ON b.match_id = m.id
+        WHERE b.status = 'PENDING'
+          AND m.status IN ('FINISHED', 'CANCELLED')
+          AND ($1::INT[] IS NULL OR m.id = ANY($1))
+        ORDER BY m.id
+        "#,
+    )
+    .bind(only_matches.map(|ids| ids.to_vec()))
+    .fetch_all(db)
+    .await?;
+
+    let mut settled_count = 0usize;
+    for (match_id,) in match_ids {
+        settled_count += settle_user_match(db, match_id).await?;
+    }
+
+    if settled_count > 0 {
+        tracing::info!("Rozliczono {} kuponów użytkowników", settled_count);
+    }
+    Ok(settled_count)
+}
+
+async fn settle_user_match(db: &PgPool, match_id: i32) -> AppResult<usize> {
+    let mut tx = db.begin().await?;
+
+    let result =
+        sqlx::query_as::<_, MatchResultRow>("SELECT status, winner FROM matches WHERE id = $1")
+            .bind(match_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+    // Kolejność po user_id ogranicza ryzyko deadlocków między równoległymi rozliczeniami
+    let bets = sqlx::query_as::<_, UserBet>(
+        "SELECT * FROM user_bets WHERE match_id = $1 AND status = 'PENDING' ORDER BY user_id FOR UPDATE",
+    )
+    .bind(match_id)
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let count = bets.len();
+    for bet in bets {
+        let outcome = resolve_outcome(&bet.bet_selection, &result.status, result.winner.as_deref());
+        let (profit_loss, credit) = payout(outcome, bet.stake, bet.odds_taken);
+
+        sqlx::query(
+            "UPDATE user_bets SET status = $2, profit_loss = $3, settled_at = NOW() WHERE id = $1",
+        )
+        .bind(bet.id)
+        .bind(outcome.as_str())
+        .bind(profit_loss)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "UPDATE users SET current_bankroll = current_bankroll + $2, updated_at = NOW() WHERE id = $1",
+        )
+        .bind(bet.user_id)
+        .bind(credit)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(count)
 }
 
 /// Rozsyła zdarzenia rozliczenia do podłączonych agentów (każdy dostaje tylko swoje).

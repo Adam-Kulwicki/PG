@@ -1,5 +1,7 @@
 // tests/betting_exchange.rs
-use backend::domain::betting_exchange::{check_bettable, expected_value, Selection};
+use backend::domain::betting_exchange::{
+    check_bettable, expected_value, validate_stake, Selection,
+};
 use chrono::{Duration, Utc};
 use rust_decimal::Decimal;
 
@@ -40,4 +42,14 @@ fn backtest_window_allows_only_finished_matches() {
 fn computes_expected_value() {
     assert_eq!(expected_value(dec(0.5), dec(2.2)), dec(0.1));
     assert!(expected_value(dec(0.3), dec(2.0)) < Decimal::ZERO);
+}
+
+/// Stawka musi być dodatnia i mieć maksymalnie 2 miejsca po przecinku.
+#[test]
+fn validates_stake_precision_and_sign() {
+    assert!(validate_stake(dec(10.0)).is_ok());
+    assert!(validate_stake(dec(12.34)).is_ok());
+    assert!(validate_stake(Decimal::ZERO).is_err());
+    assert!(validate_stake(dec(-5.0)).is_err());
+    assert!(validate_stake(dec(10.123)).is_err());
 }

@@ -6,14 +6,20 @@ import json
 from collections.abc import Collection, Iterable
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timezone
+from http import HTTPStatus
 from math import isfinite
 from pathlib import Path
 from typing import Optional, TextIO
 from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from .dataloader import _timestamp, fetch_match, fetch_matches
 from .model import ModelState, write_atomic
 from .train import load_model_state
+
+
+MODEL_NAME = "Elo_CS2"
+MODEL_VERSION = "1.0"
 
 
 @dataclass(frozen=True)
@@ -151,6 +157,43 @@ def write_predictions(
     write_atomic(output, write)
 
 
+def publish_predictions(api_url: str, predictions: Iterable[MatchPrediction]) -> tuple[int, int]:
+    """Zwraca liczbę potwierdzonych prognoz i meczów pominiętych po starcie."""
+    endpoint = f"{api_url.rstrip('/')}/api/v1/predictions"
+    published = skipped = 0
+    for prediction in predictions:
+        # Mecz mógł wystartować podczas wysyłania wcześniejszych prognoz.
+        if prediction.starts_at <= datetime.now(timezone.utc):
+            skipped += 1
+            continue
+
+        payload = {
+            "match_id": prediction.match_id,
+            "model_name": MODEL_NAME,
+            "model_version": MODEL_VERSION,
+            "prob_home": prediction.probability_a,
+            "prob_draw": 0.0,
+            "prob_away": prediction.probability_b,
+        }
+        request = Request(
+            endpoint,
+            data=json.dumps(payload, allow_nan=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=30) as response:
+                if response.status != HTTPStatus.CREATED:
+                    raise OSError(f"Oczekiwano HTTP 201, otrzymano {response.status}")
+        except OSError as error:
+            raise OSError(
+                f"Backend PG nie potwierdził zapisu prognozy dla meczu {prediction.match_id}. "
+                f"Backend potwierdził wcześniej {published} prognoz. {error}"
+            ) from error
+        published += 1
+    return published, skipped
+
+
 def _print_table(predictions: list[MatchPrediction], known_team_ids: Collection[str]) -> None:
     if not predictions:
         print("Brak nadchodzących meczów CS2 z dwiema ustalonymi drużynami.")
@@ -199,6 +242,7 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, help="Opcjonalny plik z prognozami (.csv lub .json)")
     parser.add_argument("--format", choices=("csv", "json"), help="Format zapisu do --output")
+    parser.add_argument("--publish", action="store_true", help="Wyślij prawdopodobieństwa do backendu PG")
     args = parser.parse_args()
     if args.format and args.output is None:
         parser.error("--format wymaga --output")
@@ -220,6 +264,14 @@ def main() -> None:
     _print_table(predictions, model.ratings.keys())
     if args.output is not None:
         print(f"Zapisano prognozy w {args.output}")
+    if args.publish:
+        try:
+            published, skipped = publish_predictions(args.api_url, predictions)
+        except OSError as error:
+            parser.exit(1, f"{error}\n")
+        print(f"Backend PG potwierdził zapis {published} prognoz.")
+        if skipped:
+            print(f"Pominięto {skipped} meczów, które już się rozpoczęły.")
 
 
 if __name__ == "__main__":

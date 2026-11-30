@@ -1,11 +1,17 @@
 // tests/ingest_basketball.rs
 use backend::{
-    api::matches::{normalize_pagination, MAX_MATCHES_LIMIT},
-    config::NbaIngestSource,
+    api::{
+        basketball::parse_injury_status_filter,
+        matches::{normalize_pagination, MAX_MATCHES_LIMIT},
+    },
+    config::{parse_start_year, resolve_history_years},
     ingest::{
         basketball::{
-            nba_team_gamelogs_url, normalize_nba_team_name, parse_balldontlie_page,
-            parse_nba_team_gamelogs, parse_thesportsdb_events,
+            nba_player_stats_url, nba_season_type_from_game_id, nba_team_code_from_name,
+            nba_team_gamelogs_url, normalize_espn_injury_status, normalize_nba_team_code,
+            normalize_nba_team_name, parse_espn_nba_injuries, parse_nba_player_stats,
+            parse_nba_schedule, parse_nba_scoreboard, parse_nba_team_gamelogs,
+            parse_thesportsdb_events,
         },
         choose_match_date, merge_existing_match, merge_match_details, select_matching_row,
         ExistingMatchRow, IngestedMatch, IngestedParticipant,
@@ -13,7 +19,7 @@ use backend::{
     models::match_model::{BasketballTeamStats, MatchDetails},
     state::build_nba_stats_client,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 use sqlx::types::Json;
 
@@ -61,91 +67,291 @@ fn sample_nba_ingested(
     }
 }
 
-/// BALLDONTLIE: status, kwarty, dogrywka, przełożenie, jawny sezon, metadane i kursor.
+/// NBA CDN `scheduleLeagueV2.json`: prawdziwy przycięty fixture (filtrowanie 001/006/TBD,
+/// normalizacja "LA Clippers", dogrywka Final/OT, isNeutral, SCHEDULED z wynikiem None i game_date).
 #[test]
-fn parses_balldontlie_page() {
-    let json = r#"{
-        "data": [
-            {"id": 10, "date": "2020-10-11", "datetime": "2020-10-12T00:30:00.000Z",
-             "season": 2019, "status": "Final", "period": 5, "postponed": false,
-             "home_team_score": 109, "visitor_team_score": 116,
-             "home_q1": 25, "home_q2": 28, "home_q3": 24, "home_q4": 24, "home_ot1": 8,
-             "visitor_q1": 27, "visitor_q2": 26, "visitor_q3": 25, "visitor_q4": 23, "visitor_ot1": 15,
-             "home_team": {"id": 2, "full_name": "Boston Celtics", "abbreviation": "BOS", "conference": "East"},
-             "visitor_team": {"id": 20, "full_name": "LA Clippers", "abbreviation": "LAC", "conference": "West"}},
-            {"id": 11, "date": "2024-10-24", "datetime": "2024-10-25T01:00:00.000Z",
-             "season": 2024, "status": "2024-10-25T01:00:00Z", "period": 0, "postponed": false,
-             "home_team_score": 0, "visitor_team_score": 0,
-             "home_q1": 0, "visitor_q1": 0,
-             "home_team": {"id": 14, "full_name": "Los Angeles Lakers", "abbreviation": "LAL", "conference": "West"},
-             "visitor_team": {"id": 24, "full_name": "Phoenix Suns", "abbreviation": "PHX", "conference": "West"}},
-            {"id": 12, "date": "2025-01-10", "datetime": "2025-01-11T03:30:00.000Z",
-             "season": 2024, "status": "Scheduled", "period": 0, "postponed": true,
-             "home_team": {"id": 14, "full_name": "Los Angeles Lakers", "abbreviation": "LAL", "conference": "West"},
-             "visitor_team": {"id": 4, "full_name": "Charlotte Hornets", "abbreviation": "CHA", "conference": "East"}}
-        ],
-        "meta": {"next_cursor": 12, "per_page": 100}
-    }"#;
+fn parses_nba_schedule_from_real_fixture() {
+    let json = include_str!("fixtures/nba_schedule_sample.json");
+    let matches = parse_nba_schedule(json).unwrap();
 
-    let (matches, cursor) = parse_balldontlie_page(json).unwrap();
-    assert_eq!(cursor, Some(12));
-    assert_eq!(matches.len(), 3);
+    // Z 7 meczów w fixture: 001 (Preseason), 006 (NBA Cup) oraz 0022601229 (TBD, teamId=0) muszą odpaść.
+    assert_eq!(matches.len(), 4);
 
-    // Mecz z NBA Bubble w październiku zachowuje jawny `season: 2019` zamiast zgadywania z daty.
-    let finished = &matches[0];
-    assert_eq!(finished.season, "2019-2020");
-    assert_eq!(finished.status, "FINISHED");
-    assert_eq!(finished.winner.as_deref(), Some("AWAY"));
-    assert_eq!(finished.away.name, "Los Angeles Clippers");
-    assert_eq!(
-        (finished.home_score, finished.away_score),
-        (Some(109), Some(116))
-    );
-    assert_eq!(finished.home.metadata["conference"], "East");
-    assert_eq!(finished.home.metadata["balldontlie_id"], 2);
-    assert_eq!(finished.away.metadata["balldontlie_id"], 20);
-    assert_eq!(finished.external_ids["balldontlie"], 10);
-    match &finished.details {
+    // 1. 0022600093: LA Clippers vs Sacramento Kings (FINISHED, normalizacja nazwy + short_code).
+    let lac = &matches[0];
+    assert_eq!(lac.external_ids["nba_game_id"], "0022600093");
+    assert_eq!(lac.season, "2026-2027");
+    assert_eq!(lac.status, "FINISHED");
+    assert_eq!(lac.match_date, dt("2026-10-22T02:30:00Z"));
+    assert_eq!(lac.home.name, "Los Angeles Clippers");
+    assert_eq!(lac.home.short_code.as_deref(), Some("LAC"));
+    assert_eq!(lac.home.metadata["nba_team_id"], 1610612746);
+    assert_eq!(lac.away.name, "Sacramento Kings");
+    assert_eq!(lac.away.short_code.as_deref(), Some("SAC"));
+    assert_eq!((lac.home_score, lac.away_score), (Some(121), Some(96)));
+    assert_eq!(lac.winner.as_deref(), Some("HOME"));
+    match &lac.details {
+        MatchDetails::Basketball {
+            overtime,
+            game_date,
+            is_neutral_site,
+            season_type,
+            ..
+        } => {
+            assert!(!*overtime);
+            assert_eq!(game_date.as_deref(), Some("2026-10-21"));
+            assert_eq!(*is_neutral_site, Some(false));
+            assert_eq!(season_type.as_deref(), Some("Regular Season"));
+        }
+        other => panic!("oczekiwano MatchDetails::Basketball, otrzymano {other:?}"),
+    }
+
+    // 2. 0022600110: Denver Nuggets vs New Orleans Pelicans (Final/OT -> overtime = true).
+    let ot = &matches[1];
+    assert_eq!(ot.external_ids["nba_game_id"], "0022600110");
+    assert_eq!((ot.home_score, ot.away_score), (Some(141), Some(135)));
+    assert!(matches!(
+        &ot.details,
+        MatchDetails::Basketball {
+            overtime: true,
+            game_date: Some(d),
+            ..
+        } if d == "2026-10-24"
+    ));
+
+    // 3. 0022600189: mecz na terenie neutralnym w Regular Season (`isNeutral: true`).
+    let neutral = &matches[2];
+    assert_eq!(neutral.external_ids["nba_game_id"], "0022600189");
+    assert_eq!(neutral.winner.as_deref(), Some("AWAY"));
+    assert!(matches!(
+        &neutral.details,
+        MatchDetails::Basketball {
+            is_neutral_site: Some(true),
+            game_date: Some(d),
+            ..
+        } if d == "2026-11-07"
+    ));
+
+    // 4. 0022600312: SCHEDULED o 19:00 ET = 00:00:00Z następnej doby UTC, z `score: 0` -> `None`.
+    let sched = &matches[3];
+    assert_eq!(sched.external_ids["nba_game_id"], "0022600312");
+    assert_eq!(sched.status, "SCHEDULED");
+    assert_eq!(sched.match_date, dt("2026-12-01T00:00:00Z"));
+    assert_eq!((sched.home_score, sched.away_score), (None, None));
+    assert_eq!(sched.winner, None);
+    assert!(matches!(
+        &sched.details,
+        MatchDetails::Basketball {
+            game_date: Some(d),
+            overtime: false,
+            is_neutral_site: Some(false),
+            ..
+        } if d == "2026-11-30"
+    ));
+}
+
+/// NBA CDN `todaysScoreboard_00.json`: prawdziwy fixture (kwarty `periods`, sezon z `gameId`, `game_date`)
+/// oraz przypadek dogrywki i statusu LIVE/PPD.
+#[test]
+fn parses_nba_scoreboard_from_real_fixture() {
+    let json = include_str!("fixtures/nba_scoreboard_sample.json");
+    let matches = parse_nba_scoreboard(json).unwrap();
+    assert_eq!(matches.len(), 2);
+
+    let first = &matches[0];
+    assert_eq!(first.external_ids["nba_game_id"], "0022600305");
+    assert_eq!(first.season, "2026-2027");
+    assert_eq!(first.status, "FINISHED");
+    assert_eq!(first.match_date, dt("2026-11-29T20:30:00Z"));
+    assert_eq!(first.home.name, "Cleveland Cavaliers");
+    assert_eq!(first.home.short_code.as_deref(), Some("CLE"));
+    assert_eq!(first.away.name, "Miami Heat");
+    assert_eq!(first.away.short_code.as_deref(), Some("MIA"));
+    assert_eq!((first.home_score, first.away_score), (Some(119), Some(124)));
+    assert_eq!(first.winner.as_deref(), Some("AWAY"));
+    match &first.details {
         MatchDetails::Basketball {
             quarters,
             overtime,
+            game_date,
+            is_neutral_site,
             season_type,
-            home_stats,
-            away_stats,
+            ..
         } => {
-            assert_eq!(
-                quarters,
-                &vec![(25, 27), (28, 26), (24, 25), (24, 23), (8, 15)]
-            );
-            assert!(*overtime);
-            assert_eq!(season_type, &None);
-            assert_eq!(home_stats, &None);
-            assert_eq!(away_stats, &None);
+            assert_eq!(quarters, &vec![(29, 36), (29, 20), (20, 32), (41, 36)]);
+            assert!(!*overtime);
+            assert_eq!(game_date.as_deref(), Some("2026-11-29"));
+            assert_eq!(*is_neutral_site, Some(false));
+            assert_eq!(season_type.as_deref(), Some("Regular Season"));
         }
-        other => panic!("oczekiwano MatchDetails::Basketball, otrzymano {:?}", other),
+        other => panic!("oczekiwano MatchDetails::Basketball, otrzymano {other:?}"),
     }
 
-    // Mecz niezaczęty nie może mieć wyniku ani kwart, choć API potrafi zwrócić zera.
-    let scheduled = &matches[1];
-    assert_eq!(scheduled.status, "SCHEDULED");
-    assert_eq!((scheduled.home_score, scheduled.away_score), (None, None));
-    assert_eq!(scheduled.winner, None);
-    assert!(matches!(
-        &scheduled.details,
-        MatchDetails::Basketball { quarters, overtime: false, .. } if quarters.is_empty()
-    ));
+    let second = &matches[1];
+    assert_eq!(second.external_ids["nba_game_id"], "0022600302");
+    assert_eq!(second.home.short_code.as_deref(), Some("MEM"));
+    assert_eq!(second.away.short_code.as_deref(), Some("LAL"));
+    assert_eq!(
+        (second.home_score, second.away_score),
+        (Some(95), Some(103))
+    );
 
-    // Flaga `postponed: true` nadpisuje status na POSTPONED.
-    assert_eq!(matches[2].status, "POSTPONED");
+    // Wariant LIVE i dogrywki w Playoffs (`004`).
+    let synthetic = r#"{
+        "scoreboard": {
+            "gameDate": "2026-05-10",
+            "games": [
+                {
+                    "gameId": "0042500211",
+                    "gameStatus": 3,
+                    "gameStatusText": "Final/OT",
+                    "period": 5,
+                    "gameTimeUTC": "2026-05-11T00:00:00Z",
+                    "gameEt": "2026-05-10T20:00:00Z",
+                    "isNeutral": false,
+                    "homeTeam": {
+                        "teamId": 1610612738, "teamCity": "Boston", "teamName": "Celtics", "teamTricode": "BOS",
+                        "score": 115,
+                        "periods": [
+                            {"period": 1, "score": 25}, {"period": 2, "score": 28},
+                            {"period": 3, "score": 24}, {"period": 4, "score": 23},
+                            {"period": 5, "score": 15}
+                        ]
+                    },
+                    "awayTeam": {
+                        "teamId": 1610612752, "teamCity": "New York", "teamName": "Knicks", "teamTricode": "NYK",
+                        "score": 110,
+                        "periods": [
+                            {"period": 1, "score": 27}, {"period": 2, "score": 26},
+                            {"period": 3, "score": 25}, {"period": 4, "score": 22},
+                            {"period": 5, "score": 10}
+                        ]
+                    }
+                },
+                {
+                    "gameId": "0042500212",
+                    "gameStatus": 2,
+                    "gameStatusText": "Q3 04:12",
+                    "period": 3,
+                    "gameTimeUTC": "2026-05-11T02:30:00Z",
+                    "gameEt": "2026-05-10T22:30:00Z",
+                    "homeTeam": {"teamId": 1610612747, "teamCity": "Los Angeles", "teamName": "Lakers", "teamTricode": "LAL", "score": 70, "periods": []},
+                    "awayTeam": {"teamId": 1610612743, "teamCity": "Denver", "teamName": "Nuggets", "teamTricode": "DEN", "score": 68, "periods": []}
+                }
+            ]
+        }
+    }"#;
+    let syn_matches = parse_nba_scoreboard(synthetic).unwrap();
+    assert_eq!(syn_matches.len(), 2);
+    assert_eq!(syn_matches[0].season, "2025-2026");
+    assert!(matches!(
+        &syn_matches[0].details,
+        MatchDetails::Basketball {
+            quarters,
+            overtime: true,
+            season_type: Some(st),
+            ..
+        } if quarters.len() == 5 && st == "Playoffs"
+    ));
+    assert_eq!(syn_matches[1].status, "LIVE");
+    assert_eq!(
+        (syn_matches[1].home_score, syn_matches[1].away_score),
+        (None, None)
+    );
 }
 
-/// Ostatnia strona nie ma kursora.
+/// NBA Stats `leaguedashplayerstats` (`Advanced`, `PerGame`): wszystkie 10 metryk pod `prepare_data.py`.
 #[test]
-fn last_page_has_no_cursor() {
-    let (matches, cursor) =
-        parse_balldontlie_page(r#"{"data": [], "meta": {"per_page": 100}}"#).unwrap();
-    assert!(matches.is_empty());
-    assert_eq!(cursor, None);
+fn parses_nba_player_stats_from_real_fixture() {
+    let json = include_str!("fixtures/nba_player_stats_sample.json");
+    let players = parse_nba_player_stats(json, "2026-27").unwrap();
+    assert_eq!(players.len(), 4);
+
+    let wemby = &players[0];
+    assert_eq!(wemby.season, "2026-2027");
+    assert_eq!(wemby.nba_player_id, 1641705);
+    assert_eq!(wemby.player_name, "Victor Wembanyama");
+    assert_eq!(wemby.team_short_code, "SAS");
+    assert_eq!(wemby.gp, 20);
+    assert_eq!(wemby.min, 30.8);
+    assert_eq!(wemby.off_rating, Some(121.9));
+    assert_eq!(wemby.def_rating, Some(96.1));
+    assert_eq!(wemby.net_rating, Some(25.7));
+    assert_eq!(wemby.pie, Some(0.255));
+    assert_eq!(wemby.usg_pct, Some(0.365));
+
+    let curry = &players[1];
+    assert_eq!(curry.nba_player_id, 201939);
+    assert_eq!(curry.player_name, "Stephen Curry");
+    assert_eq!(curry.team_short_code, "GSW");
+    assert_eq!(curry.pie, Some(0.222));
+
+    let url = nba_player_stats_url("2026-27");
+    assert!(url.contains("leaguedashplayerstats?"));
+    assert!(url.contains("MeasureType=Advanced"));
+    assert!(url.contains("PerMode=PerGame"));
+    assert!(url.contains("Season=2026-27"));
+    assert!(url.contains("SeasonType=Regular+Season"));
+}
+
+/// ESPN NBA Injuries: prawdziwy fixture z 6 niestandardowymi kodami drużyn (`GS`, `NO`, `NY`, `SA`, `UTAH`, `WSH`),
+/// normalizacją `"LA Clippers"`, statusami `Out` / `Suspension` / `Day-To-Day` oraz datami bez sekund.
+#[test]
+fn parses_espn_nba_injuries_from_real_fixture() {
+    let json = include_str!("fixtures/espn_nba_injuries_sample.json");
+    let injuries = parse_espn_nba_injuries(json).unwrap();
+    assert_eq!(injuries.len(), 10);
+
+    let by_name = |name: &str| {
+        injuries
+            .iter()
+            .find(|i| i.player_name == name)
+            .unwrap_or_else(|| panic!("brak wpisu dla {name}"))
+    };
+
+    let landale = by_name("Jock Landale");
+    assert_eq!(landale.team_short_code, "ATL");
+    assert_eq!(landale.team_name, "Atlanta Hawks");
+    assert_eq!(landale.status, "OUT");
+    assert_eq!(landale.raw_status, "Out");
+    assert_eq!(landale.espn_player_id.as_deref(), Some("3146557"));
+    assert_eq!(landale.injury_type.as_deref(), Some("Toe"));
+    assert_eq!(
+        landale.return_date,
+        Some(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap())
+    );
+    assert_eq!(landale.reported_at, Some(dt("2026-11-29T02:13:00Z")));
+
+    // 6 niestandardowych skrótów ESPN -> oficjalne 3-literowe kody NBA:
+    assert_eq!(by_name("Stephen Curry").team_short_code, "GSW");
+    assert_eq!(by_name("Zion Williamson").team_short_code, "NOP");
+    assert_eq!(by_name("Josh Hart").team_short_code, "NYK");
+    assert_eq!(by_name("Tobias Harris").team_short_code, "SAS");
+    assert_eq!(by_name("Svi Mykhailiuk").team_short_code, "UTA");
+    assert_eq!(by_name("Tristan Vukcevic").team_short_code, "WAS");
+
+    // "LA Clippers" -> "Los Angeles Clippers"
+    let lac = by_name("Yanic Konan Niederhauser");
+    assert_eq!(lac.team_short_code, "LAC");
+    assert_eq!(lac.team_name, "Los Angeles Clippers");
+
+    // Statusy "Suspension" i "Day-To-Day"
+    let okpara = by_name("Felix Okpara");
+    assert_eq!(okpara.team_short_code, "WAS");
+    assert_eq!(okpara.status, "SUSPENSION");
+
+    let giddey = by_name("Josh Giddey");
+    assert_eq!(giddey.team_short_code, "CHI");
+    assert_eq!(giddey.status, "DAY_TO_DAY");
+    assert_eq!(giddey.reported_at, Some(dt("2026-11-29T04:45:00Z")));
+
+    assert_eq!(normalize_espn_injury_status("Out"), "OUT");
+    assert_eq!(normalize_espn_injury_status("Day-To-Day"), "DAY_TO_DAY");
+    assert_eq!(normalize_espn_injury_status("Suspension"), "SUSPENSION");
+    assert_eq!(
+        parse_injury_status_filter(Some("out, suspension , Day-To-Day")),
+        vec!["OUT", "SUSPENSION", "DAY_TO_DAY"]
+    );
 }
 
 /// TheSportsDB: wyniki bywają napisami, a `events` może być `null`.
@@ -170,6 +376,10 @@ fn parses_thesportsdb_events() {
         matches[0].match_date.to_rfc3339(),
         "2024-10-03T19:30:00+00:00"
     );
+    assert!(matches!(
+        &matches[0].details,
+        MatchDetails::Basketball { game_date: Some(d), .. } if d == "2024-10-03"
+    ));
     assert_eq!(matches[1].status, "SCHEDULED");
     // Brak znacznika czasu: data i godzina składane są z osobnych pól.
     assert_eq!(
@@ -183,8 +393,8 @@ fn parses_thesportsdb_events() {
 }
 
 /// Prawdziwe przycięte odpowiedzi `stats.nba.com` (`Base` + `Advanced`):
-/// ułamkowy `MIN` (bez dogrywki), 2OT (`58.0`), mecz neutralny (`@` / `@`), `"LA Clippers"`
-/// oraz wszystkie 9 metryk `Advanced`.
+/// ułamkowy `MIN` (bez dogrywki), 2OT (`58.0`), mecz neutralny (`@` / `@` -> `is_neutral_site: Some(true)`),
+/// `"LA Clippers"`, `game_date` oraz wszystkie 9 metryk `Advanced`.
 #[test]
 fn parses_nba_team_gamelogs_from_real_fixtures() {
     let base_json = include_str!("fixtures/nba_base_sample.json");
@@ -205,12 +415,16 @@ fn parses_nba_team_gamelogs_from_real_fixtures() {
     match &frac.details {
         MatchDetails::Basketball {
             overtime,
+            game_date,
+            is_neutral_site,
             season_type,
             home_stats,
             away_stats,
             ..
         } => {
             assert!(!*overtime);
+            assert_eq!(game_date.as_deref(), Some("2024-12-10"));
+            assert_eq!(*is_neutral_site, Some(false));
             assert_eq!(season_type.as_deref(), Some("Regular Season"));
             let h = home_stats.as_ref().unwrap();
             let a = away_stats.as_ref().unwrap();
@@ -235,6 +449,14 @@ fn parses_nba_team_gamelogs_from_real_fixtures() {
         (Some(136), Some(98))
     );
     assert_eq!(neutral.winner.as_deref(), Some("HOME"));
+    assert!(matches!(
+        &neutral.details,
+        MatchDetails::Basketball {
+            is_neutral_site: Some(true),
+            game_date: Some(d),
+            ..
+        } if d == "2025-01-25"
+    ));
 
     // 3. 2025-04-11: SAC vs. LAC ("LA Clippers" -> "Los Angeles Clippers") + wszystkie metryki.
     let lac = &matches[2];
@@ -340,9 +562,9 @@ fn handles_empty_and_incomplete_nba_team_gamelogs() {
     );
 }
 
-/// Dokładny URL `teamgamelogs` (21 parametrów query) i normalizacja nazw drużyn NBA.
+/// Dokładny URL `teamgamelogs`, normalizacja nazw/kodów drużyn i prefiksy `gameId`.
 #[test]
-fn builds_nba_url_and_normalizes_team_names() {
+fn builds_nba_url_and_normalizes_team_names_and_codes() {
     let url = nba_team_gamelogs_url("2024-25", "Regular Season", "Base");
     assert_eq!(
         url,
@@ -357,6 +579,26 @@ fn builds_nba_url_and_normalizes_team_names() {
         "Charlotte Hornets"
     );
     assert_eq!(normalize_nba_team_name("Boston Celtics"), "Boston Celtics");
+
+    assert_eq!(normalize_nba_team_code("gs"), "GSW");
+    assert_eq!(normalize_nba_team_code("no"), "NOP");
+    assert_eq!(normalize_nba_team_code("ny"), "NYK");
+    assert_eq!(normalize_nba_team_code("sa"), "SAS");
+    assert_eq!(normalize_nba_team_code("UTAH"), "UTA");
+    assert_eq!(normalize_nba_team_code("wsh"), "WAS");
+    assert_eq!(nba_team_code_from_name("LA Clippers"), Some("LAC"));
+    assert_eq!(
+        nba_team_code_from_name("Golden State Warriors"),
+        Some("GSW")
+    );
+
+    assert_eq!(
+        nba_season_type_from_game_id("0022600001"),
+        Some("Regular Season")
+    );
+    assert_eq!(nba_season_type_from_game_id("0042500101"), Some("Playoffs"));
+    assert_eq!(nba_season_type_from_game_id("0012600001"), None);
+    assert_eq!(nba_season_type_from_game_id("0062600001"), None);
 }
 
 /// Zgodność wsteczna JSONB: stare rekordy bez nowych pól deserializują się bez błędu,
@@ -370,6 +612,8 @@ fn match_details_basketball_serde_compat() {
         MatchDetails::Basketball {
             quarters: vec![(28, 30), (25, 29)],
             overtime: false,
+            game_date: None,
+            is_neutral_site: None,
             season_type: None,
             home_stats: None,
             away_stats: None,
@@ -377,13 +621,15 @@ fn match_details_basketball_serde_compat() {
     );
 
     let serialized = serde_json::to_value(&parsed).unwrap();
+    assert!(serialized.get("game_date").is_none());
+    assert!(serialized.get("is_neutral_site").is_none());
     assert!(serialized.get("season_type").is_none());
     assert!(serialized.get("home_stats").is_none());
     assert!(serialized.get("away_stats").is_none());
 }
 
-/// Deduplikacja i scalanie danych ze `stats.nba.com` i `BALLDONTLIE` (przesunięcie UTC,
-/// ochrona meczów back-to-back co 24h, zamiana stron na terenie neutralnym i blokada cofania statusu).
+/// Deduplikacja i scalanie danych ze `stats.nba.com` i `cdn.nba.com` (przesunięcie UTC,
+/// ochrona meczów o 00:00:00Z = 19:00 ET, ochrona back-to-back, teren neutralny i blokada cofania statusu).
 #[test]
 fn deduplicates_and_merges_nba_sources() {
     // 1. Dokładniejsza godzina UTC zawsze wygrywa z północą.
@@ -396,35 +642,43 @@ fn deduplicates_and_merges_nba_sources() {
         dt("2024-11-05T01:45:00Z")
     );
 
-    // 2. Scalanie szczegółów działa symetrycznie w obu kolejnościach źródeł.
-    let from_bdl = MatchDetails::Basketball {
+    // 2. Scalanie szczegółów działa symetrycznie w obu kolejnościach źródeł (kwarty + statystyki + game_date + is_neutral_site).
+    let from_cdn = MatchDetails::Basketball {
         quarters: vec![(30, 25), (28, 27), (26, 29), (24, 20)],
         overtime: false,
-        season_type: None,
+        game_date: Some("2024-11-04".to_string()),
+        is_neutral_site: Some(false),
+        season_type: Some("Regular Season".to_string()),
         home_stats: None,
         away_stats: None,
     };
-    let from_nba = MatchDetails::Basketball {
+    let from_stats = MatchDetails::Basketball {
         quarters: vec![],
         overtime: true,
+        game_date: Some("2024-11-04".to_string()),
+        is_neutral_site: Some(false),
         season_type: Some("Regular Season".to_string()),
         home_stats: Some(Box::new(sample_stats(53.0, 115.2))),
         away_stats: Some(Box::new(sample_stats(53.0, 108.4))),
     };
 
-    let bdl_then_nba = merge_match_details(from_bdl.clone(), from_nba.clone());
-    let nba_then_bdl = merge_match_details(from_nba.clone(), from_bdl.clone());
-    assert_eq!(bdl_then_nba, nba_then_bdl);
-    match &bdl_then_nba {
+    let cdn_then_stats = merge_match_details(from_cdn.clone(), from_stats.clone());
+    let stats_then_cdn = merge_match_details(from_stats.clone(), from_cdn.clone());
+    assert_eq!(cdn_then_stats, stats_then_cdn);
+    match &cdn_then_stats {
         MatchDetails::Basketball {
             quarters,
             overtime,
+            game_date,
+            is_neutral_site,
             season_type,
             home_stats,
             away_stats,
         } => {
             assert_eq!(quarters.len(), 4);
             assert!(*overtime);
+            assert_eq!(game_date.as_deref(), Some("2024-11-04"));
+            assert_eq!(*is_neutral_site, Some(false));
             assert_eq!(season_type.as_deref(), Some("Regular Season"));
             assert_eq!(home_stats.as_ref().unwrap().off_rating, Some(115.2));
             assert_eq!(away_stats.as_ref().unwrap().off_rating, Some(108.4));
@@ -432,51 +686,42 @@ fn deduplicates_and_merges_nba_sources() {
         other => panic!("oczekiwano MatchDetails::Basketball, otrzymano {:?}", other),
     }
 
-    // 3. Przesunięcie UTC wieczornego meczu USA (Nov 4 00:00Z == Nov 5 01:45Z) oraz ochrona back-to-back.
-    let cand_day1_bdl = ExistingMatchRow {
-        id: 1,
-        match_date: dt("2024-11-05T01:45:00Z"),
-        status: "FINISHED".to_string(),
+    // 3. Mecz startujący dokładnie o 19:00 EST (`2026-12-01T00:00:00Z` z `scheduleLeagueV2`)
+    // nie zostaje cofnięty do `2026-11-30T00:00:00Z`, gdy później wchodzi `teamgamelogs`.
+    let existing_7pm_et = ExistingMatchRow {
+        id: 9,
+        match_date: dt("2026-12-01T00:00:00Z"),
+        status: "SCHEDULED".to_string(),
         home_participant_id: 10,
         away_participant_id: 20,
-        home_score: Some(109),
-        away_score: Some(97),
-        winner: Some("HOME".to_string()),
-        match_details: Json(from_bdl.clone()),
-        external_ids: Json(json!({ "balldontlie": 1001 })),
+        home_score: None,
+        away_score: None,
+        winner: None,
+        match_details: Json(MatchDetails::Basketball {
+            quarters: vec![],
+            overtime: false,
+            game_date: Some("2026-11-30".to_string()),
+            is_neutral_site: Some(false),
+            season_type: Some("Regular Season".to_string()),
+            home_stats: None,
+            away_stats: None,
+        }),
+        external_ids: Json(json!({ "nba_game_id": "0022600312" })),
     };
-    let cand_day2_bdl = ExistingMatchRow {
-        id: 2,
-        match_date: dt("2024-11-06T01:30:00Z"),
-        status: "FINISHED".to_string(),
-        home_participant_id: 10,
-        away_participant_id: 20,
-        home_score: Some(112),
-        away_score: Some(115),
-        winner: Some("AWAY".to_string()),
-        match_details: Json(from_bdl.clone()),
-        external_ids: Json(json!({ "balldontlie": 1002 })),
-    };
-
-    let inc_day1_nba = sample_nba_ingested(
-        "2024-11-04T00:00:00Z",
-        "Houston Rockets",
-        "New York Knicks",
-        Some((109, 97)),
-        json!({ "nba_game_id": "0022400155" }),
-        from_nba.clone(),
+    let incoming_gamelog = sample_nba_ingested(
+        "2026-11-30T00:00:00Z",
+        "Charlotte Hornets",
+        "Washington Wizards",
+        Some((110, 102)),
+        json!({ "nba_game_id": "0022600312" }),
+        from_stats.clone(),
     );
-    assert_eq!(
-        select_matching_row(
-            &[cand_day2_bdl.clone(), cand_day1_bdl.clone()],
-            &inc_day1_nba,
-            10,
-            20
-        ),
-        Some(1)
-    );
+    let merged_7pm = merge_existing_match(&existing_7pm_et, &incoming_gamelog, 10, 20);
+    assert_eq!(merged_7pm.match_date, dt("2026-12-01T00:00:00Z"));
+    assert_eq!(merged_7pm.status, "FINISHED");
+    assert_eq!(merged_7pm.home_score, Some(110));
 
-    // Same-source back-to-back 24h później (inny `nba_game_id`) NIE może się scalić.
+    // 4. Same-source back-to-back 24h później (inny `nba_game_id`) NIE może się scalić.
     let cand_day1_nba_only = ExistingMatchRow {
         id: 3,
         match_date: dt("2024-10-29T00:00:00Z"),
@@ -486,7 +731,7 @@ fn deduplicates_and_merges_nba_sources() {
         home_score: Some(124),
         away_score: Some(106),
         winner: Some("HOME".to_string()),
-        match_details: Json(from_nba.clone()),
+        match_details: Json(from_stats.clone()),
         external_ids: Json(json!({ "nba_game_id": "0022400116" })),
     };
     let inc_day2_nba_only = sample_nba_ingested(
@@ -495,31 +740,33 @@ fn deduplicates_and_merges_nba_sources() {
         "New Orleans Pelicans",
         Some((104, 89)),
         json!({ "nba_game_id": "0022400126" }),
-        from_nba.clone(),
+        from_stats.clone(),
     );
     assert_eq!(
         select_matching_row(&[cand_day1_nba_only], &inc_day2_nba_only, 30, 40),
         None
     );
 
-    // Mecz na terenie neutralnym ze zamienionymi stronami: zachowujemy kierunek z bazy.
+    // 5. Mecz na terenie neutralnym ze zamienionymi stronami: zachowujemy kierunek z bazy i `is_neutral_site`.
     let existing_neutral = ExistingMatchRow {
         id: 4,
         match_date: dt("2025-01-25T17:00:00Z"),
         status: "FINISHED".to_string(),
-        home_participant_id: 59, // SAS jako home w BALLDONTLIE
-        away_participant_id: 54, // IND jako away w BALLDONTLIE
+        home_participant_id: 59, // SAS jako home
+        away_participant_id: 54, // IND jako away
         home_score: Some(98),
         away_score: Some(136),
         winner: Some("AWAY".to_string()),
         match_details: Json(MatchDetails::Basketball {
             quarters: vec![(23, 33), (27, 32), (24, 33), (24, 38)],
             overtime: false,
-            season_type: None,
+            game_date: Some("2025-01-25".to_string()),
+            is_neutral_site: Some(true),
+            season_type: Some("Regular Season".to_string()),
             home_stats: None,
             away_stats: None,
         }),
-        external_ids: Json(json!({ "balldontlie": 2001 })),
+        external_ids: Json(json!({ "nba_game_id": "0022400633" })),
     };
     let inc_neutral_nba = sample_nba_ingested(
         "2025-01-25T00:00:00Z",
@@ -530,39 +777,13 @@ fn deduplicates_and_merges_nba_sources() {
         MatchDetails::Basketball {
             quarters: vec![],
             overtime: false,
+            game_date: Some("2025-01-25".to_string()),
+            is_neutral_site: Some(true),
             season_type: Some("Regular Season".to_string()),
             home_stats: Some(Box::new(sample_stats(48.0, 133.3))), // IND
             away_stats: Some(Box::new(sample_stats(48.0, 96.1))),  // SAS
         },
     );
-    assert_eq!(
-        select_matching_row(
-            std::slice::from_ref(&existing_neutral),
-            &inc_neutral_nba,
-            54,
-            59
-        ),
-        Some(0)
-    );
-    // Różny wynik zakończonego meczu wyklucza scalenie mimo okna czasowego.
-    let inc_conflicting_score = sample_nba_ingested(
-        "2025-01-25T00:00:00Z",
-        "Indiana Pacers",
-        "San Antonio Spurs",
-        Some((140, 110)),
-        json!({ "nba_game_id": "0022400621" }),
-        from_nba,
-    );
-    assert_eq!(
-        select_matching_row(
-            std::slice::from_ref(&existing_neutral),
-            &inc_conflicting_score,
-            54,
-            59
-        ),
-        None
-    );
-
     let merged_neutral = merge_existing_match(&existing_neutral, &inc_neutral_nba, 54, 59);
     assert_eq!(merged_neutral.match_date, dt("2025-01-25T17:00:00Z"));
     assert_eq!(merged_neutral.home_score, Some(98));
@@ -571,107 +792,65 @@ fn deduplicates_and_merges_nba_sources() {
     match merged_neutral.details {
         MatchDetails::Basketball {
             quarters,
+            game_date,
+            is_neutral_site,
             home_stats,
             away_stats,
             ..
         } => {
             assert_eq!(quarters.len(), 4);
-            // SAS był gospodarzem w bazie -> dostał 96.1, IND (gość) dostał 133.3.
+            assert_eq!(game_date.as_deref(), Some("2025-01-25"));
+            assert_eq!(is_neutral_site, Some(true));
             assert_eq!(home_stats.unwrap().off_rating, Some(96.1));
             assert_eq!(away_stats.unwrap().off_rating, Some(133.3));
         }
         other => panic!("oczekiwano MatchDetails::Basketball, otrzymano {:?}", other),
     }
 
-    // Gdy najpierw zapisano stats.nba.com, a potem wchodzi BALLDONTLIE ze zamienionymi stronami,
-    // kwarty również zostają odwrócone do kierunku z bazy.
-    let existing_neutral_nba = ExistingMatchRow {
-        id: 5,
-        match_date: dt("2025-01-25T00:00:00Z"),
+    // 6. Zakończony mecz nie cofa się do SCHEDULED, ale może zaktualizować dokładną godzinę UTC.
+    let existing_finished_midnight = ExistingMatchRow {
+        id: 1,
+        match_date: dt("2024-11-04T00:00:00Z"),
         status: "FINISHED".to_string(),
-        home_participant_id: 54, // IND
-        away_participant_id: 59, // SAS
-        home_score: Some(136),
-        away_score: Some(98),
+        home_participant_id: 10,
+        away_participant_id: 20,
+        home_score: Some(109),
+        away_score: Some(97),
         winner: Some("HOME".to_string()),
-        match_details: Json(inc_neutral_nba.details.clone()),
-        external_ids: Json(json!({ "nba_game_id": "0022400633" })),
+        match_details: Json(from_stats),
+        external_ids: Json(json!({ "nba_game_id": "0022400155" })),
     };
-    let inc_neutral_bdl = sample_nba_ingested(
-        "2025-01-25T17:00:00Z",
-        "San Antonio Spurs",
-        "Indiana Pacers",
-        Some((98, 136)),
-        json!({ "balldontlie": 2001 }),
-        MatchDetails::Basketball {
-            quarters: vec![(23, 33), (27, 32), (24, 33), (24, 38)],
-            overtime: false,
-            season_type: None,
-            home_stats: None,
-            away_stats: None,
-        },
-    );
-    let merged_flipped_quarters =
-        merge_existing_match(&existing_neutral_nba, &inc_neutral_bdl, 59, 54);
-    assert_eq!(merged_flipped_quarters.home_score, Some(136));
-    assert_eq!(merged_flipped_quarters.away_score, Some(98));
-    assert_eq!(merged_flipped_quarters.winner.as_deref(), Some("HOME"));
-    match merged_flipped_quarters.details {
-        MatchDetails::Basketball {
-            quarters,
-            home_stats,
-            away_stats,
-            ..
-        } => {
-            assert_eq!(quarters, vec![(33, 23), (32, 27), (33, 24), (38, 24)]);
-            assert_eq!(home_stats.unwrap().off_rating, Some(133.3));
-            assert_eq!(away_stats.unwrap().off_rating, Some(96.1));
-        }
-        other => panic!("oczekiwano MatchDetails::Basketball, otrzymano {:?}", other),
-    }
-
-    // Zakończony mecz nie cofa się do SCHEDULED, ale może zaktualizować dokładną godzinę UTC.
     let inc_stale_scheduled = sample_nba_ingested(
         "2024-11-05T01:45:00Z",
         "Houston Rockets",
         "New York Knicks",
         None,
-        json!({ "balldontlie": 1001 }),
-        MatchDetails::Basketball {
-            quarters: vec![],
-            overtime: false,
-            season_type: None,
-            home_stats: None,
-            away_stats: None,
-        },
+        json!({ "nba_game_id": "0022400155" }),
+        from_cdn,
     );
-    let cand_day1_midnight = ExistingMatchRow {
-        match_date: dt("2024-11-04T00:00:00Z"),
-        ..cand_day1_bdl
-    };
-    let kept = merge_existing_match(&cand_day1_midnight, &inc_stale_scheduled, 10, 20);
+    let kept = merge_existing_match(&existing_finished_midnight, &inc_stale_scheduled, 10, 20);
     assert_eq!(kept.status, "FINISHED");
     assert_eq!(kept.home_score, Some(109));
     assert_eq!(kept.match_date, dt("2024-11-05T01:45:00Z"));
 }
 
-/// Konfiguracja `INGEST_NBA_SOURCE` oraz granice paginacji `GET /api/v1/matches`.
+/// Konfiguracja roku startowego (`parse_start_year`, `resolve_history_years`) oraz granice paginacji.
 #[test]
-fn parses_nba_ingest_source_and_pagination() {
-    assert_eq!(NbaIngestSource::parse("auto"), NbaIngestSource::Auto);
+fn parses_start_year_history_range_and_pagination() {
+    assert_eq!(parse_start_year("2018"), Some(2018));
+    assert_eq!(parse_start_year("2018-19"), Some(2018));
+    assert_eq!(parse_start_year("2018/19"), Some(2018));
+    assert_eq!(parse_start_year("2018-2019"), Some(2018));
+    assert_eq!(parse_start_year("2018-bad"), None);
+    assert_eq!(parse_start_year("99"), None);
+
     assert_eq!(
-        NbaIngestSource::parse(" NBA_STATS "),
-        NbaIngestSource::NbaStats
+        resolve_history_years(Some(2018), 2026),
+        vec![2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025]
     );
-    assert_eq!(
-        NbaIngestSource::parse("nba-stats"),
-        NbaIngestSource::NbaStats
-    );
-    assert_eq!(
-        NbaIngestSource::parse("balldontlie"),
-        NbaIngestSource::Balldontlie
-    );
-    assert_eq!(NbaIngestSource::parse("unknown"), NbaIngestSource::Auto);
+    assert_eq!(resolve_history_years(None, 2026), vec![2024, 2025]);
+    assert!(resolve_history_years(Some(2026), 2026).is_empty());
+    assert!(resolve_history_years(Some(2028), 2026).is_empty());
 
     assert_eq!(normalize_pagination(None, None), (None, 0));
     assert_eq!(normalize_pagination(Some(0), Some(-5)), (Some(1), 0));

@@ -1,12 +1,14 @@
 /**
- * Zestaw harmonijnych barw linii wykresów dopasowany do palety #222831 / #393E46 / #948979 / #DFD0B8.
+ * Paleta serii wykresów oparta na 5-kolorowej identyfikacji wizualnej:
+ * Golden Orange (#F0A202), Tiger Orange (#F18805), Fiery Terracotta (#D95D39),
+ * rozjaśnionym Vintage Grape oraz kolorach pomocniczych.
  */
 export const CHART_SERIES_COLORS = [
-  '#DFD0B8',
-  '#7FB086',
-  '#D9A85B',
-  '#948979',
-  '#C96A63',
-  '#8FA8C8',
-  '#C2A8D1',
+  '#F0A202',
+  '#D95D39',
+  '#4ADE80',
+  '#A594F9',
+  '#F18805',
+  '#FCD34D',
+  '#E879F9',
 ] as const;

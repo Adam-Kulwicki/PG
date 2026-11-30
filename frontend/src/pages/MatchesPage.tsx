@@ -1,15 +1,30 @@
 import { useMemo, useState } from 'react';
-import { Filter, Receipt, RefreshCw, Search, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  Filter,
+  Flame,
+  Receipt,
+  RefreshCw,
+  Search,
+  Trophy,
+  X,
+} from 'lucide-react';
 import { BetSlipPanel } from '../components/matches/BetSlipPanel';
-import { MatchCard } from '../components/matches/MatchCard';
+import {
+  LeagueOddsGroup,
+  type LeagueGroupData,
+} from '../components/matches/LeagueOddsGroup';
+import {
+  POPULAR_LEAGUES,
+  SPORTS_TREE,
+} from '../components/matches/sportsbookCatalog';
+import { SportsbookSidebar } from '../components/matches/SportsbookSidebar';
 import {
   Button,
-  Card,
   EmptyState,
   Input,
   LoadingState,
   PaginationControls,
-  Select,
 } from '../components/ui/Primitives';
 import { useAuth } from '../context/AuthContext';
 import { useBetSlip } from '../context/BetSlipContext';
@@ -18,30 +33,14 @@ import { useMatches, useMyBets } from '../hooks/useBackendQueries';
 import { toUtcRangeBoundary } from '../utils/date';
 import { formatOdds } from '../utils/decimal';
 
-const PAGE_SIZE = 30;
-
-const SPORT_TABS = [
-  { code: '', label: 'Wszystkie sporty' },
-  { code: 'FOOTBALL', label: 'Piłka nożna' },
-  { code: 'BASKETBALL', label: 'Koszykówka' },
-  { code: 'TENNIS', label: 'Tenis' },
-  { code: 'CS2', label: 'CS2' },
-];
+const PAGE_SIZE = 40;
 
 const STATUS_TABS = [
-  { code: 'SCHEDULED', label: 'Nadchodzące' },
-  { code: 'LIVE', label: 'Na żywo' },
-  { code: 'FINISHED', label: 'Zakończone' },
-  { code: '', label: 'Wszystkie' },
+  { code: 'SCHEDULED', label: 'Oferta', isLive: false },
+  { code: 'LIVE', label: 'Na żywo', isLive: true },
+  { code: 'FINISHED', label: 'Wyniki', isLive: false },
+  { code: '', label: 'Wszystkie', isLive: false },
 ];
-
-const COMPETITION_SUGGESTIONS: Record<string, string[]> = {
-  '': ['PL', 'PD', 'BL1', 'SA', 'FL1', 'NBA', 'ATP', 'WTA'],
-  FOOTBALL: ['PL', 'PD', 'BL1', 'SA', 'FL1'],
-  BASKETBALL: ['NBA', 'EUROLEAGUE'],
-  TENNIS: ['ATP', 'WTA'],
-  CS2: [],
-};
 
 export function MatchesPage() {
   const { isAuthenticated } = useAuth();
@@ -55,7 +54,7 @@ export function MatchesPage() {
   const [dateTo, setDateTo] = useState<string>('');
   const [searchText, setSearchText] = useState<string>('');
   const [onlyWithOdds, setOnlyWithOdds] = useState<boolean>(false);
-  const [showAdvancedFilters, setShowAdvancedFilters] = useState<boolean>(false);
+  const [isMobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
   const [offset, setOffset] = useState<number>(0);
 
   const queryFilter = useMemo(
@@ -66,7 +65,6 @@ export function MatchesPage() {
       season: season.trim() || undefined,
       dateFrom: toUtcRangeBoundary(dateFrom, 'start'),
       dateTo: toUtcRangeBoundary(dateTo, 'end'),
-      // Pobieramy PAGE_SIZE + 1, aby określić, czy istnieje kolejna strona wyników.
       limit: PAGE_SIZE + 1,
       offset,
     }),
@@ -116,6 +114,40 @@ export function MatchesPage() {
     });
   }, [rawMatches, searchText, onlyWithOdds]);
 
+  // Grupowanie spotkań według rozgrywek (klasyczny układ bukmacherski)
+  const groupedLeagues = useMemo<LeagueGroupData[]>(() => {
+    const map = new Map<string, LeagueGroupData>();
+    for (const match of visibleMatches) {
+      const key = `${match.sport}::${match.competitionCode}::${match.season}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.matches.push(match);
+        if (match.oddsDraw !== null) {
+          existing.hasDrawMarket = true;
+        }
+      } else {
+        map.set(key, {
+          key,
+          sport: match.sport,
+          competitionCode: match.competitionCode,
+          competitionName: match.competitionName,
+          season: match.season,
+          hasDrawMarket:
+            match.sport.toUpperCase() === 'FOOTBALL' || match.oddsDraw !== null,
+          matches: [match],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [visibleMatches]);
+
+  const handleSelectSport = (nextSport: string, nextCompetition = '') => {
+    setSport(nextSport);
+    setCompetition(nextCompetition);
+    setOffset(0);
+    setMobileFiltersOpen(false);
+  };
+
   const resetFilters = () => {
     setSport('');
     setStatus('SCHEDULED');
@@ -128,256 +160,205 @@ export function MatchesPage() {
     setOffset(0);
   };
 
-  const quickCompetitions = COMPETITION_SUGGESTIONS[sport] ?? [];
+  const sidebarProps = {
+    filters: {
+      sport,
+      competition,
+      season,
+      dateFrom,
+      dateTo,
+      onlyWithOdds,
+    },
+    onSelectSport: handleSelectSport,
+    onChangeSeason: (val: string) => {
+      setSeason(val);
+      setOffset(0);
+    },
+    onChangeDateRange: (from: string, to: string) => {
+      setDateFrom(from);
+      setDateTo(to);
+      setOffset(0);
+    },
+    onToggleOnlyWithOdds: setOnlyWithOdds,
+    onReset: resetFilters,
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Nagłówek strony */}
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-accent sm:text-3xl">
-            Zakłady Sportowe
-          </h1>
-          <p className="mt-1 text-sm text-text-secondary">
-            Aktualne kursy bukmacherskie dla piłki nożnej, koszykówki, tenisa oraz CS2.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowAdvancedFilters((prev) => !prev)}
+    <div className="space-y-4">
+      {/* Mobilny i tabletowy pasek szybkiego wyboru dyscyplin (< xl) */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 xl:hidden">
+        <Button
+          variant="secondary"
+          size="sm"
+          className="shrink-0"
+          onClick={() => setMobileFiltersOpen(true)}
+        >
+          <Filter className="h-3.5 w-3.5 text-brand-orange" />
+          Ligi i filtry
+        </Button>
+        <button
+          type="button"
+          onClick={() => handleSelectSport('', '')}
+          className={`shrink-0 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+            sport === '' && competition === ''
+              ? 'brand-cta font-bold'
+              : 'border border-brand-grape/60 bg-surface text-text-secondary'
+          }`}
+        >
+          Wszystkie
+        </button>
+        {SPORTS_TREE.map((item) => (
+          <button
+            key={item.code}
+            type="button"
+            onClick={() => handleSelectSport(item.code, '')}
+            className={`shrink-0 cursor-pointer rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+              sport === item.code && !competition
+                ? 'brand-cta font-bold'
+                : 'border border-brand-grape/60 bg-surface text-text-secondary'
+            }`}
           >
-            <Filter className="h-4 w-4" />
-            Filtry zaawansowane
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            isLoading={isFetching && !isLoading}
-            onClick={() => void refetch()}
+            {item.label}
+          </button>
+        ))}
+        {POPULAR_LEAGUES.slice(0, 4).map((league) => (
+          <button
+            key={league.code}
+            type="button"
+            onClick={() => handleSelectSport(league.sport, league.code)}
+            className={`font-numeric shrink-0 cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-semibold transition ${
+              competition.toUpperCase() === league.code
+                ? 'border border-brand-gold bg-brand-grape text-brand-gold'
+                : 'border border-brand-grape/45 bg-canvas-deep text-text-secondary'
+            }`}
           >
-            <RefreshCw className="h-4 w-4" />
-            Odśwież
-          </Button>
-        </div>
+            {league.code}
+          </button>
+        ))}
       </div>
 
-      {/* Główny układ: Lewa kolumna (filtry + mecze) + Prawa kolumna (Kupon) */}
-      <div className="grid items-start gap-6 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-8">
-          {/* Karta filtrów */}
-          <Card className="space-y-4 p-4">
-            {/* Dyscypliny */}
-            <div className="flex flex-wrap gap-1.5">
-              {SPORT_TABS.map((tab) => {
-                const isActive = sport === tab.code;
+      {/* Klasyczny 3-kolumnowy układ bukmacherski: Lewy Sidebar | Tablica Kursów | Prawy Kupon */}
+      <div className="flex items-start gap-5">
+        {/* KOLUMNA 1: Lewy pasek dyscyplin i popularnych lig (desktop xl+) */}
+        <aside className="hidden w-[244px] shrink-0 xl:sticky xl:top-22 xl:block">
+          <SportsbookSidebar {...sidebarProps} />
+        </aside>
+
+        {/* KOLUMNA 2: Centralna tablica kursów */}
+        <div className="min-w-0 flex-1 space-y-4">
+          {/* Kompaktowy baner bukmacherski z maskotką BANKRUT */}
+          <section className="brand-hero relative overflow-hidden rounded-2xl shadow-lg shadow-canvas-deep/50">
+            <div className="brand-top-ribbon h-[2px] w-full" />
+            <div className="flex flex-col justify-between gap-4 px-5 py-4 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-4">
+                <img
+                  src="/bankrut-logo.png"
+                  alt="Maskotka BANKRUT"
+                  className="logo-glow h-16 w-16 shrink-0 object-contain sm:h-18 sm:w-18"
+                />
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-brand-gold/45 bg-brand-gold/12 px-2 py-0.5 text-[10px] font-bold text-brand-gold uppercase">
+                      <Flame className="h-3 w-3 text-brand-orange" />
+                      Oferta bukmacherska
+                    </span>
+                    {competition && (
+                      <span className="font-numeric rounded-full bg-brand-grape px-2 py-0.5 text-[10px] font-bold text-accent">
+                        Liga: {competition.toUpperCase()}
+                      </span>
+                    )}
+                  </div>
+                  <h1 className="font-display mt-1 text-xl font-bold tracking-tight text-accent sm:text-2xl">
+                    Zakłady Sportowe
+                  </h1>
+                  <p className="text-xs text-text-secondary">
+                    Obstawiaj wirtualny bankroll i sprawdź swoją pozycję w{' '}
+                    <Link
+                      to="/leaderboards"
+                      className="inline-flex items-center gap-1 font-semibold text-brand-gold hover:underline"
+                    >
+                      <Trophy className="h-3 w-3" />
+                      Rankingu
+                    </Link>
+                    .
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 self-end sm:self-center">
+                <span className="font-numeric rounded-xl border border-brand-grape/70 bg-canvas-deep/75 px-3 py-1.5 text-xs text-text-secondary">
+                  Mecze: <strong className="text-brand-gold">{visibleMatches.length}</strong>
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  isLoading={isFetching && !isLoading}
+                  onClick={() => void refetch()}
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-brand-gold" />
+                  Odśwież
+                </Button>
+              </div>
+            </div>
+          </section>
+
+          {/* Pasek statusów (Oferta / Na żywo / Wyniki / Wszystkie) + wyszukiwarka */}
+          <div className="panel-border flex flex-col gap-3 rounded-2xl bg-surface/92 p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-1 rounded-xl border border-brand-grape/55 bg-canvas-deep p-1">
+              {STATUS_TABS.map((tab) => {
+                const isActive = status === tab.code;
                 return (
                   <button
-                    key={tab.code || 'all'}
+                    key={tab.code || 'all-status'}
                     type="button"
                     onClick={() => {
-                      setSport(tab.code);
-                      setCompetition('');
+                      setStatus(tab.code);
                       setOffset(0);
                     }}
-                    className={`cursor-pointer rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                       isActive
-                        ? 'bg-accent text-canvas shadow-sm'
-                        : 'bg-canvas-deep text-text-secondary hover:text-accent'
+                        ? tab.isLive
+                          ? 'bg-brand-terracotta text-accent shadow-sm'
+                          : 'brand-cta font-bold'
+                        : 'text-text-secondary hover:text-accent'
                     }`}
                   >
+                    {tab.isLive && (
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isActive
+                            ? 'animate-pulse bg-accent'
+                            : 'bg-brand-terracotta'
+                        }`}
+                      />
+                    )}
                     {tab.label}
                   </button>
                 );
               })}
             </div>
 
-            {/* Status + wyszukiwarka + tylko z kursami */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap gap-1 rounded-xl bg-canvas-deep p-1">
-                {STATUS_TABS.map((tab) => {
-                  const isActive = status === tab.code;
-                  return (
-                    <button
-                      key={tab.code || 'all-status'}
-                      type="button"
-                      onClick={() => {
-                        setStatus(tab.code);
-                        setOffset(0);
-                      }}
-                      className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                        isActive
-                          ? 'bg-surface text-accent shadow-xs'
-                          : 'text-text-secondary hover:text-accent'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex flex-1 items-center gap-2 sm:max-w-xs">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted" />
-                  <Input
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    placeholder="Szukaj drużyny lub ligi..."
-                    className="pl-9"
-                  />
-                </div>
-              </div>
+            <div className="relative flex-1 sm:max-w-xs">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted" />
+              <Input
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder="Szukaj drużyny, zawodnika, ligi..."
+                className="py-1.5 pl-9 text-xs"
+              />
             </div>
+          </div>
 
-            {/* Szybkie rozgrywki i przełącznik "Tylko z kursami" */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-muted/20 pt-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {quickCompetitions.length > 0 && (
-                  <>
-                    <span className="mr-1 text-[11px] font-medium text-muted">
-                      Rozgrywki:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCompetition('');
-                        setOffset(0);
-                      }}
-                      className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                        competition === ''
-                          ? 'bg-accent/20 text-accent'
-                          : 'bg-canvas-deep text-text-secondary hover:text-accent'
-                      }`}
-                    >
-                      Wszystkie
-                    </button>
-                    {quickCompetitions.map((code) => (
-                      <button
-                        key={code}
-                        type="button"
-                        onClick={() => {
-                          setCompetition(competition === code ? '' : code);
-                          setOffset(0);
-                        }}
-                        className={`font-numeric cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium transition ${
-                          competition.toUpperCase() === code
-                            ? 'bg-accent text-canvas'
-                            : 'bg-canvas-deep text-text-secondary hover:text-accent'
-                        }`}
-                      >
-                        {code}
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-text-secondary">
-                <input
-                  type="checkbox"
-                  checked={onlyWithOdds}
-                  onChange={(e) => setOnlyWithOdds(e.target.checked)}
-                  className="h-4 w-4 rounded border-muted bg-canvas-deep accent-accent"
-                />
-                Tylko mecze z wystawionym kursem
-              </label>
-            </div>
-
-            {/* Rozwijane filtry zaawansowane */}
-            {showAdvancedFilters && (
-              <div className="grid gap-3 border-t border-muted/20 pt-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div>
-                  <label className="mb-1 block text-[11px] text-muted">
-                    Kod rozgrywek (`competition`)
-                  </label>
-                  <Input
-                    value={competition}
-                    onChange={(e) => {
-                      setCompetition(e.target.value);
-                      setOffset(0);
-                    }}
-                    placeholder="np. PL, NBA, ATP"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-muted">
-                    Sezon (`season`)
-                  </label>
-                  <Input
-                    value={season}
-                    onChange={(e) => {
-                      setSeason(e.target.value);
-                      setOffset(0);
-                    }}
-                    placeholder="np. 2026-2027"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-muted">
-                    Od daty (UTC)
-                  </label>
-                  <Input
-                    type="date"
-                    value={dateFrom}
-                    onChange={(e) => {
-                      setDateFrom(e.target.value);
-                      setOffset(0);
-                    }}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-muted">
-                    Do daty (UTC)
-                  </label>
-                  <Input
-                    type="date"
-                    value={dateTo}
-                    onChange={(e) => {
-                      setDateTo(e.target.value);
-                      setOffset(0);
-                    }}
-                  />
-                </div>
-                <div className="sm:col-span-2 lg:col-span-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-muted">Status dodatkowy:</span>
-                    <Select
-                      value={status}
-                      onChange={(e) => {
-                        setStatus(e.target.value);
-                        setOffset(0);
-                      }}
-                      className="w-44 py-1 text-xs"
-                    >
-                      <option value="">Wszystkie statusy</option>
-                      <option value="SCHEDULED">SCHEDULED</option>
-                      <option value="LIVE">LIVE</option>
-                      <option value="FINISHED">FINISHED</option>
-                      <option value="POSTPONED">POSTPONED</option>
-                      <option value="CANCELLED">CANCELLED</option>
-                    </Select>
-                  </div>
-                  <Button variant="ghost" size="sm" onClick={resetFilters}>
-                    Resetuj filtry
-                  </Button>
-                </div>
-              </div>
-            )}
-          </Card>
-
-          {/* Lista meczów */}
+          {/* Grupowane tabele kursów według rozgrywek */}
           {isLoading ? (
-            <LoadingState label="Pobieranie listy meczów i kursów..." />
+            <LoadingState label="Pobieranie tablicy kursów..." />
           ) : isError ? (
             <EmptyState
-              title="Nie udało się pobrać meczów"
+              title="Nie udało się pobrać oferty meczów"
               description={
                 error instanceof Error
                   ? error.message
-                  : 'Sprawdź czy serwer backendu działa pod adresem http://localhost:3000.'
+                  : 'Sprawdź czy serwer backendu odpowiada.'
               }
               action={
                 <Button variant="secondary" onClick={() => void refetch()}>
@@ -385,10 +366,10 @@ export function MatchesPage() {
                 </Button>
               }
             />
-          ) : visibleMatches.length === 0 ? (
+          ) : groupedLeagues.length === 0 ? (
             <EmptyState
-              title="Brak meczów dla wybranych filtrów"
-              description="Zmień kryteria filtrowania, wybierz inną dyscyplinę albo przełącz zakładkę statusu spotkania."
+              title="Brak spotkań dla wybranych filtrów"
+              description="Wybierz inną dyscyplinę, rozgrywki lub przełącz zakładkę statusu (np. Wyniki / Wszystkie)."
               action={
                 <Button variant="secondary" onClick={resetFilters}>
                   Wyczyść filtry
@@ -396,12 +377,12 @@ export function MatchesPage() {
               }
             />
           ) : (
-            <div className="space-y-3">
-              {visibleMatches.map((match) => (
-                <MatchCard
-                  key={match.id}
-                  match={match}
-                  existingUserBet={myBetsByMatchId.get(match.id)}
+            <div className="space-y-4">
+              {groupedLeagues.map((group) => (
+                <LeagueOddsGroup
+                  key={group.key}
+                  group={group}
+                  myBetsByMatchId={myBetsByMatchId}
                 />
               ))}
               <PaginationControls
@@ -414,18 +395,44 @@ export function MatchesPage() {
           )}
         </div>
 
-        {/* Prawa kolumna — przyklejony kupon na desktopie */}
-        <aside className="hidden lg:sticky lg:top-22 lg:col-span-4 lg:block">
+        {/* KOLUMNA 3: Prawy przyklejony Kupon / Moje zakłady (desktop lg+) */}
+        <aside className="hidden w-[328px] shrink-0 lg:sticky lg:top-22 lg:block xl:w-[344px]">
           <BetSlipPanel />
         </aside>
       </div>
 
-      {/* Mobilny przycisk otwierający kupon */}
+      {/* Mobilny drawer lewego paska filtrów (< xl) */}
+      {isMobileFiltersOpen && (
+        <div className="fixed inset-0 z-50 flex bg-canvas-deep/80 backdrop-blur-sm xl:hidden">
+          <div className="h-full w-full max-w-xs overflow-y-auto bg-canvas p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-brand-grape/60 pb-2.5">
+              <span className="font-display text-sm font-bold text-accent">
+                Dyscypliny i filtry
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen(false)}
+                className="rounded-lg p-1.5 text-muted hover:text-accent"
+                aria-label="Zamknij filtry"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <SportsbookSidebar {...sidebarProps} />
+          </div>
+          <div
+            className="flex-1"
+            onClick={() => setMobileFiltersOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Mobilny przycisk otwierający kupon (< lg) */}
       {draft && !isMobileDrawerOpen && (
         <button
           type="button"
           onClick={() => setMobileDrawerOpen(true)}
-          className="fixed right-4 bottom-4 left-4 z-40 flex items-center justify-between rounded-2xl bg-accent px-4 py-3 text-sm font-semibold text-canvas shadow-2xl lg:hidden"
+          className="brand-cta fixed right-4 bottom-4 left-4 z-40 flex items-center justify-between rounded-2xl px-4 py-3 text-sm font-bold shadow-2xl lg:hidden"
         >
           <span className="flex items-center gap-2">
             <Receipt className="h-4 w-4" />
@@ -437,9 +444,9 @@ export function MatchesPage() {
         </button>
       )}
 
-      {/* Mobilny drawer kuponu */}
+      {/* Mobilny drawer kuponu (< lg) */}
       {isMobileDrawerOpen && (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/70 backdrop-blur-sm lg:hidden">
+        <div className="fixed inset-0 z-50 flex items-end bg-canvas-deep/80 backdrop-blur-sm lg:hidden">
           <div className="max-h-[88vh] w-full overflow-y-auto rounded-t-3xl bg-canvas p-4">
             <div className="mb-2 flex justify-end">
               <button

@@ -43,10 +43,10 @@ function StatComparisonRow({
       </div>
       <div className="flex h-1.5 overflow-hidden rounded-full bg-canvas-deep">
         <div
-          className="bg-accent transition-all"
+          className="bg-brand-gold transition-all"
           style={{ width: `${homeWidth}%` }}
         />
-        <div className="flex-1 bg-muted/60" />
+        <div className="flex-1 bg-brand-terracotta/80" />
       </div>
     </div>
   );
@@ -230,7 +230,7 @@ function BasketballDetailsView({ match }: { match: MatchItem }) {
               </span>
             )}
             {isNeutralSite && (
-              <span className="rounded-lg border border-accent/35 bg-accent/10 px-2.5 py-0.5 text-accent">
+              <span className="rounded-lg border border-brand-gold/40 bg-brand-gold/12 px-2.5 py-0.5 text-brand-gold">
                 Teren neutralny
               </span>
             )}
@@ -314,7 +314,7 @@ function BasketballDetailsView({ match }: { match: MatchItem }) {
                 onClick={() => setStatsTab('base')}
                 className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
                   statsTab === 'base'
-                    ? 'bg-accent text-canvas'
+                    ? 'brand-cta font-bold'
                     : 'text-text-secondary hover:text-accent'
                 }`}
               >
@@ -325,7 +325,7 @@ function BasketballDetailsView({ match }: { match: MatchItem }) {
                 onClick={() => setStatsTab('advanced')}
                 className={`rounded-lg px-3 py-1 text-xs font-medium transition ${
                   statsTab === 'advanced'
-                    ? 'bg-accent text-canvas'
+                    ? 'brand-cta font-bold'
                     : 'text-text-secondary hover:text-accent'
                 }`}
               >
@@ -385,7 +385,7 @@ function TennisDetailsView({ match }: { match: MatchItem }) {
             Tablica setów i parametry kortu
           </h3>
           <div className="flex gap-2 text-xs">
-            <span className="rounded-lg border border-accent/35 bg-accent/10 px-2.5 py-0.5 font-medium text-accent">
+            <span className="rounded-lg border border-brand-orange/45 bg-brand-orange/15 px-2.5 py-0.5 font-medium text-brand-gold">
               Nawierzchnia: {surface || 'Nieznana'}
             </span>
             <span className="font-numeric rounded-lg border border-muted/30 bg-canvas-deep px-2.5 py-0.5 text-text-secondary">
@@ -505,7 +505,7 @@ function Cs2DetailsView({ match }: { match: MatchItem }) {
           </div>
           <div className="flex gap-2 text-xs">
             {bestOf && (
-              <span className="font-numeric rounded-lg border border-accent/35 bg-accent/10 px-2.5 py-0.5 font-semibold text-accent">
+              <span className="font-numeric rounded-lg border border-brand-gold/45 bg-brand-gold/12 px-2.5 py-0.5 font-semibold text-brand-gold">
                 BO{bestOf}
               </span>
             )}

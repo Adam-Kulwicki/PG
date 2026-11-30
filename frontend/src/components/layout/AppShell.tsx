@@ -56,20 +56,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-accent">
-      <header className="glass-header sticky top-0 z-40 border-b border-muted/25">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+    <div className="flex min-h-screen flex-col text-accent">
+      <header className="glass-header sticky top-0 z-40 border-b border-brand-grape/55">
+        {/* Cienki pasek gradientowy z pełnej 5-kolorowej palety */}
+        <div className="brand-top-ribbon h-[3px] w-full" />
+
+        <div className="mx-auto flex h-16 max-w-[1560px] items-center justify-between gap-4 px-4 sm:px-6">
           {/* Logo i nawigacja */}
           <div className="flex items-center gap-6">
-            <Link to="/" className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent font-display text-sm font-bold tracking-tight text-canvas shadow-md">
-                B.
-              </div>
+            <Link to="/" className="group flex items-center gap-2.5">
+              <img
+                src="/bankrut-logo.png"
+                alt="Logo BANKRUT"
+                className="logo-glow h-11 w-11 shrink-0 object-contain transition duration-200 group-hover:scale-105"
+              />
               <div className="hidden sm:block">
-                <span className="block font-display text-base font-bold tracking-wider text-accent">
-                  B.A.N.K.R.U.T.
+                <span className="brand-wordmark block font-display text-lg font-bold tracking-wider">
+                  BANKRUT
                 </span>
-                <span className="block text-[10px] tracking-[0.18em] text-muted uppercase">
+                <span className="block text-[10px] font-medium tracking-[0.18em] text-text-secondary uppercase">
                   Zakłady Sportowe
                 </span>
               </div>
@@ -87,15 +92,23 @@ export function AppShell({ children }: { children: ReactNode }) {
                     to={item.to}
                     end={item.end}
                     className={({ isActive }) =>
-                      `inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
+                      `relative inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium transition ${
                         isActive
-                          ? 'bg-surface text-accent panel-border'
-                          : 'text-text-secondary hover:bg-surface/60 hover:text-accent'
+                          ? 'border border-brand-gold/40 bg-brand-grape/55 text-accent shadow-sm'
+                          : 'border border-transparent text-text-secondary hover:bg-surface/80 hover:text-accent'
                       }`
                     }
                   >
-                    <Icon className="h-4 w-4 text-muted" />
-                    {item.label}
+                    {({ isActive }) => (
+                      <>
+                        <Icon
+                          className={`h-4 w-4 ${
+                            isActive ? 'text-brand-gold' : 'text-muted'
+                          }`}
+                        />
+                        {item.label}
+                      </>
+                    )}
                   </NavLink>
                 );
               })}
@@ -108,22 +121,22 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link
                 to="/admin?tab=system"
                 title="Diagnostyka backendu (/health)"
-                className="hidden items-center gap-2 rounded-xl border border-muted/25 bg-canvas-deep px-3 py-1.5 text-xs transition hover:border-accent/45 lg:inline-flex"
+                className="hidden items-center gap-2 rounded-xl border border-brand-grape/70 bg-canvas-deep px-3 py-1.5 text-xs transition hover:border-brand-gold/60 lg:inline-flex"
               >
                 <span
                   className={`h-2 w-2 rounded-full ${
                     isHealthError
-                      ? 'bg-negative'
+                      ? 'bg-brand-terracotta'
                       : health?.status === 'ok'
                         ? 'bg-positive'
-                        : 'bg-warning'
+                        : 'bg-brand-gold'
                   }`}
                 />
                 <span className="text-text-secondary">
                   {isHealthError ? 'API offline' : 'API OK'}
                 </span>
                 {health && (
-                  <span className="font-numeric border-l border-muted/30 pl-2 text-accent">
+                  <span className="font-numeric border-l border-brand-grape/70 pl-2 text-brand-gold">
                     WS: {health.connectedWsAgents}
                   </span>
                 )}
@@ -134,10 +147,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div className="relative flex items-center gap-2">
                 <Link
                   to="/my-bets"
-                  className="flex items-center gap-2 rounded-xl border border-accent/35 bg-surface px-3 py-1.5 transition hover:border-accent/65"
+                  className="flex items-center gap-2 rounded-xl border border-brand-gold/50 bg-surface-elevated px-3 py-1.5 shadow-sm transition hover:border-brand-gold"
                 >
-                  <Wallet className="h-4 w-4 text-accent" />
-                  <span className="font-numeric text-sm font-semibold text-accent">
+                  <Wallet className="h-4 w-4 text-brand-gold" />
+                  <span className="font-numeric text-sm font-bold text-brand-gold">
                     {formatCurrency(user.currentBankroll)}
                   </span>
                 </Link>
@@ -145,14 +158,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setUserMenuOpen((prev) => !prev)}
-                  className="flex items-center gap-2 rounded-xl border border-muted/30 bg-canvas-deep px-3 py-1.5 text-sm font-medium text-accent transition hover:border-accent/45"
+                  className="flex cursor-pointer items-center gap-2 rounded-xl border border-brand-grape/80 bg-canvas-deep px-3 py-1.5 text-sm font-medium text-accent transition hover:border-brand-orange/60"
                 >
-                  <User className="h-4 w-4 text-muted" />
+                  <User className="h-4 w-4 text-brand-orange" />
                   <span className="hidden max-w-[110px] truncate sm:inline">
                     {user.username}
                   </span>
                   {isAdmin && (
-                    <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold text-canvas">
+                    <span className="brand-cta rounded px-1.5 py-0.5 text-[10px] font-bold">
                       ADMIN
                     </span>
                   )}
@@ -165,7 +178,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       className="fixed inset-0 z-40"
                       onClick={() => setUserMenuOpen(false)}
                     />
-                    <div className="panel-border-strong absolute top-full right-0 z-50 mt-2 w-56 rounded-2xl bg-surface p-2 shadow-2xl">
+                    <div className="panel-border-strong absolute top-full right-0 z-50 mt-2 w-56 rounded-2xl bg-surface p-2 shadow-2xl shadow-canvas-deep/80">
                       <div className="border-b border-muted/25 px-3 py-2">
                         <p className="truncate text-sm font-semibold text-accent">
                           {user.username}
@@ -179,7 +192,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         onClick={() => setUserMenuOpen(false)}
                         className="mt-1 flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-text-secondary transition hover:bg-canvas-deep hover:text-accent"
                       >
-                        <User className="h-4 w-4 text-muted" />
+                        <User className="h-4 w-4 text-brand-orange" />
                         Profil i zmiana hasła
                       </Link>
                       <Link
@@ -187,7 +200,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         onClick={() => setUserMenuOpen(false)}
                         className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-text-secondary transition hover:bg-canvas-deep hover:text-accent"
                       >
-                        <Receipt className="h-4 w-4 text-muted" />
+                        <Receipt className="h-4 w-4 text-brand-gold" />
                         Moje kupony
                       </Link>
                       {isAdmin && (
@@ -196,14 +209,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                           onClick={() => setUserMenuOpen(false)}
                           className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm text-text-secondary transition hover:bg-canvas-deep hover:text-accent"
                         >
-                          <Shield className="h-4 w-4 text-accent" />
+                          <Shield className="h-4 w-4 text-brand-gold" />
                           Panel Admina
                         </Link>
                       )}
                       <button
                         type="button"
                         onClick={() => void handleLogout()}
-                        className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-negative transition hover:bg-negative/10"
+                        className="mt-1 flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-negative transition hover:bg-brand-terracotta/15"
                       >
                         <LogOut className="h-4 w-4" />
                         Wyloguj się
@@ -235,7 +248,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={() => setMobileNavOpen((prev) => !prev)}
-              className="rounded-xl border border-muted/30 bg-surface p-2 text-accent md:hidden"
+              className="rounded-xl border border-brand-grape bg-surface p-2 text-accent md:hidden"
               aria-label="Otwórz nawigację"
             >
               {isMobileNavOpen ? (
@@ -249,7 +262,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Nawigacja mobilna */}
         {isMobileNavOpen && (
-          <nav className="border-t border-muted/20 bg-surface px-4 py-3 md:hidden">
+          <nav className="border-t border-brand-grape/50 bg-surface px-4 py-3 md:hidden">
             <div className="grid grid-cols-2 gap-2">
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -262,7 +275,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     className={({ isActive }) =>
                       `flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium ${
                         isActive
-                          ? 'bg-accent text-canvas'
+                          ? 'brand-cta font-bold'
                           : 'bg-canvas-deep text-text-secondary'
                       }`
                     }
@@ -277,23 +290,32 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6">
+      <main className="mx-auto w-full max-w-[1560px] flex-1 px-4 py-5 sm:px-6">
         {children}
       </main>
 
-      <footer className="mt-10 border-t border-muted/20 bg-canvas-deep/70 py-5 text-xs text-text-secondary">
-        <div className="mx-auto flex max-w-[1440px] flex-col items-center justify-between gap-2 px-4 sm:flex-row sm:px-6">
-          <p>
-            <strong className="font-display text-accent">B.A.N.K.R.U.T.</strong> —
-            Zakłady sportowe na wirtualną walutę.
-          </p>
+      <footer className="mt-10 border-t border-brand-grape/45 bg-canvas-deep/85 py-5 text-xs text-text-secondary">
+        <div className="mx-auto flex max-w-[1560px] flex-col items-center justify-between gap-3 px-4 sm:flex-row sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/bankrut-logo.png"
+              alt="BANKRUT"
+              className="h-7 w-7 object-contain"
+            />
+            <p>
+              <strong className="brand-wordmark font-display tracking-wide">
+                BANKRUT
+              </strong>{' '}
+              — Zakłady sportowe na wirtualną walutę.
+            </p>
+          </div>
           {isAdmin && (
             <div className="flex items-center gap-4">
               <a
                 href="/docs"
                 target="_blank"
                 rel="noreferrer"
-                className="text-muted transition hover:text-accent"
+                className="text-brand-gold/85 transition hover:text-brand-gold"
               >
                 Swagger UI (/docs)
               </a>
@@ -301,7 +323,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 href="/api-docs/openapi.json"
                 target="_blank"
                 rel="noreferrer"
-                className="text-muted transition hover:text-accent"
+                className="text-brand-gold/85 transition hover:text-brand-gold"
               >
                 OpenAPI JSON
               </a>

@@ -107,7 +107,7 @@ export function AgentDetailPage() {
       <Card className="p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-canvas">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-brand-gold/45 bg-brand-grape/70 text-brand-gold">
               <Bot className="h-6 w-6" />
             </div>
             <div>

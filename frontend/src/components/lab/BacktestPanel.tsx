@@ -406,10 +406,10 @@ export function BacktestPanel() {
                   <div
                     className={`h-full transition-all duration-300 ${
                       report.status === 'FAILED'
-                        ? 'bg-negative'
+                        ? 'bg-brand-terracotta'
                         : report.status === 'COMPLETED'
                           ? 'bg-positive'
-                          : 'bg-accent'
+                          : 'bg-brand-gold'
                     }`}
                     style={{ width: `${progressPct}%` }}
                   />

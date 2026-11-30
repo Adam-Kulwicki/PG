@@ -1,6 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import { LeagueOddsGroup } from '../components/matches/LeagueOddsGroup';
 import { MatchCard } from '../components/matches/MatchCard';
 import { BetSlipProvider, useBetSlip } from '../context/BetSlipContext';
 import type { MatchItem } from '../domain/types';
@@ -82,5 +83,35 @@ describe('MatchCard bookmaker odds UI', () => {
 
     expect(screen.getByText('Kursy wkrótce')).toBeInTheDocument();
     expect(screen.queryByText(/Wystaw kurs/i)).not.toBeInTheDocument();
+  });
+
+  it('renders grouped bookmaker league odds table and updates bet slip on click', () => {
+    render(
+      <MemoryRouter>
+        <BetSlipProvider>
+          <LeagueOddsGroup
+            group={{
+              key: 'FOOTBALL::PL::2026-2027',
+              sport: 'FOOTBALL',
+              competitionCode: 'PL',
+              competitionName: 'Premier League',
+              season: '2026-2027',
+              hasDrawMarket: true,
+              matches: [SAMPLE_FOOTBALL_MATCH],
+            }}
+            myBetsByMatchId={new Map()}
+          />
+          <BetSlipObserver />
+        </BetSlipProvider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('Premier League')).toBeInTheDocument();
+    expect(screen.getByText('Chelsea FC')).toBeInTheDocument();
+    expect(screen.getByText('2.85')).toBeInTheDocument();
+    expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('2.85'));
+    expect(screen.getByTestId('slip-state')).toHaveTextContent('101:AWAY:2.85');
   });
 });

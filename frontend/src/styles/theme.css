@@ -1,22 +1,29 @@
 @import "tailwindcss";
 
 @theme {
-  /* Cztery kolory bazowe dostarczonej palety */
-  --color-canvas: #222831;
-  --color-surface: #393E46;
-  --color-muted: #948979;
-  --color-accent: #DFD0B8;
+  /* 5-kolorowa paleta bazowa: Space Indigo, Vintage Grape, Golden Orange, Tiger Orange, Fiery Terracotta */
+  --color-canvas: #1F2041;
+  --color-canvas-deep: #151630;
+  --color-surface: #2A2852;
+  --color-surface-elevated: #383264;
+  --color-surface-hover: #4B3F72;
 
-  /* Rozszerzenia tonalne wyprowadzone z palety dla głębi i czytelności WCAG AA/AAA */
-  --color-canvas-deep: #1A1F26;
-  --color-surface-hover: #444A54;
-  --color-surface-elevated: #2D333C;
-  --color-text-secondary: #B8AA96;
+  /* Ciepła, kontrastowa typografia dopasowana do indygo i pomarańczu */
+  --color-accent: #FAF6EE;
+  --color-text-secondary: #CEC7E3;
+  --color-muted: #9388BA;
 
-  /* Stonowane akcenty semantyczne (statusy kuponów, P&L, kontuzje, LIVE) */
-  --color-positive: #7FB086;
-  --color-negative: #C96A63;
-  --color-warning: #D9A85B;
+  /* Dokładne kolory akcentowe z dostarczonej palety */
+  --color-brand-gold: #F0A202;
+  --color-brand-orange: #F18805;
+  --color-brand-terracotta: #D95D39;
+  --color-brand-indigo: #1F2041;
+  --color-brand-grape: #4B3F72;
+
+  /* Statusy giełdowe zharmonizowane z paletą */
+  --color-positive: #4ADE80;
+  --color-negative: #E86A48;
+  --color-warning: #F0A202;
 
   /* Typografia */
   --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
@@ -32,12 +39,16 @@
   html,
   body {
     background-color: var(--color-canvas);
+    background-image:
+      radial-gradient(ellipse 75% 42% at 50% -10%, rgba(75, 63, 114, 0.55), transparent 68%),
+      radial-gradient(ellipse 40% 28% at 92% 6%, rgba(241, 136, 5, 0.12), transparent 62%),
+      radial-gradient(ellipse 35% 25% at 6% 18%, rgba(217, 93, 57, 0.10), transparent 60%);
+    background-attachment: fixed;
     color: var(--color-accent);
     font-family: var(--font-sans);
     min-height: 100%;
   }
 
-  /* Jednolity, nienachalny scrollbar dopasowany do ciemnej palety */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
@@ -48,12 +59,12 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(148, 137, 121, 0.38);
+    background: rgba(75, 63, 114, 0.75);
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(223, 208, 184, 0.55);
+    background: rgba(240, 162, 2, 0.72);
   }
 }
 
@@ -63,14 +74,53 @@
 }
 
 .panel-border {
-  border: 1px solid rgba(148, 137, 121, 0.24);
+  border: 1px solid rgba(147, 136, 186, 0.24);
 }
 
 .panel-border-strong {
-  border: 1px solid rgba(223, 208, 184, 0.45);
+  border: 1px solid rgba(240, 162, 2, 0.42);
 }
 
 .glass-header {
-  background: rgba(34, 40, 49, 0.92);
-  backdrop-filter: blur(12px);
+  background: rgba(21, 22, 48, 0.88);
+  backdrop-filter: blur(14px);
+}
+
+.brand-top-ribbon {
+  background: linear-gradient(90deg, #F0A202 0%, #F18805 38%, #D95D39 72%, #4B3F72 100%);
+}
+
+.brand-wordmark {
+  background: linear-gradient(180deg, #F8BD2A 0%, #F0A202 48%, #F18805 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.brand-cta {
+  background: linear-gradient(135deg, #F0A202 0%, #F18805 55%, #D95D39 100%);
+  color: #151630;
+  box-shadow: 0 6px 20px -6px rgba(241, 136, 5, 0.48);
+}
+
+.brand-cta:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: 0 8px 24px -5px rgba(240, 162, 2, 0.55);
+}
+
+.brand-hero {
+  background:
+    radial-gradient(circle at 12% 52%, rgba(240, 162, 2, 0.16), transparent 44%),
+    radial-gradient(circle at 86% 18%, rgba(217, 93, 57, 0.22), transparent 46%),
+    linear-gradient(135deg, #27254E 0%, #372F61 52%, #1F2041 100%);
+  border: 1px solid rgba(240, 162, 2, 0.26);
+}
+
+.ticket-divider {
+  border-top: 1px dashed rgba(147, 136, 186, 0.36);
+}
+
+.logo-glow {
+  filter: drop-shadow(0 0 18px rgba(240, 162, 2, 0.22))
+    drop-shadow(0 10px 20px rgba(15, 16, 36, 0.65));
 }

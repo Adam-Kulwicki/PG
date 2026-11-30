@@ -80,19 +80,19 @@ export function MatchDetailPage() {
             selectOutcome(match, selection, oddsValue);
           }
         }}
-        className={`flex flex-1 flex-col items-center justify-center rounded-2xl border p-4 transition ${
+        className={`flex flex-1 flex-col items-center justify-center rounded-2xl border p-4 transition duration-150 ${
           isSelected
-            ? 'border-accent bg-accent text-canvas shadow-lg'
+            ? 'brand-cta border-brand-gold'
             : isExisting
               ? 'border-positive/60 bg-positive/15 text-positive'
               : isClickable
-                ? 'cursor-pointer border-muted/35 bg-canvas-deep text-accent hover:border-accent/70 hover:bg-surface-hover'
+                ? 'cursor-pointer border-brand-grape/80 bg-canvas-deep text-brand-gold hover:-translate-y-0.5 hover:border-brand-gold/80 hover:bg-brand-grape/65'
                 : 'cursor-default border-muted/20 bg-canvas-deep/50 text-muted'
         }`}
       >
         <span
           className={`text-xs font-medium ${
-            isSelected ? 'text-canvas/80' : 'text-text-secondary'
+            isSelected ? 'text-canvas-deep/80' : 'text-text-secondary'
           }`}
         >
           {shortLabel} · {title}

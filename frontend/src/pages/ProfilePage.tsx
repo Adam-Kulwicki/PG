@@ -143,7 +143,7 @@ export function ProfilePage() {
         {/* Informacje o koncie */}
         <Card className="p-6">
           <div className="mb-4 flex items-center gap-3 border-b border-muted/20 pb-4">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-accent text-canvas">
+            <div className="brand-cta flex h-11 w-11 items-center justify-center rounded-2xl">
               <User className="h-5 w-5" />
             </div>
             <div>
@@ -162,7 +162,7 @@ export function ProfilePage() {
             <div className="flex justify-between">
               <dt className="text-text-secondary">Rola</dt>
               <dd>
-                <span className="inline-flex items-center gap-1 rounded-md border border-accent/35 bg-accent/10 px-2 py-0.5 text-xs font-semibold text-accent">
+                <span className="inline-flex items-center gap-1 rounded-md border border-brand-gold/45 bg-brand-gold/12 px-2 py-0.5 text-xs font-semibold text-brand-gold">
                   <ShieldCheck className="h-3.5 w-3.5" />
                   {user.role}
                 </span>

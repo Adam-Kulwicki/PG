@@ -294,7 +294,7 @@ export function AdminPanelPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+          <div className="mb-1 inline-flex items-center gap-1.5 rounded-full border border-brand-gold/50 bg-brand-gold/12 px-2.5 py-0.5 text-[11px] font-semibold text-brand-gold">
             <Shield className="h-3.5 w-3.5" />
             Strefa Administratora
           </div>
@@ -322,7 +322,7 @@ export function AdminPanelPage() {
               onClick={() => setActiveTab(key)}
               className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                 activeTab === key
-                  ? 'bg-accent text-canvas'
+                  ? 'brand-cta font-bold'
                   : 'text-text-secondary hover:text-accent'
               }`}
             >

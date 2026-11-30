@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, KeyRound, UserPlus } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { ApiClientError } from '../api/client';
 import { Button, Card, Input } from '../components/ui/Primitives';
 import { useAuth } from '../context/AuthContext';
@@ -115,14 +115,16 @@ export function AuthPage() {
 
   return (
     <div className="mx-auto max-w-md py-8">
-      <Card className="p-6 sm:p-8">
+      <Card className="overflow-hidden border-brand-gold/30 p-0">
+        <div className="brand-top-ribbon h-[3px] w-full" />
+        <div className="p-6 sm:p-8">
         <div className="mb-6 text-center">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-canvas">
-            {mode === 'login' ? (
-              <KeyRound className="h-6 w-6" />
-            ) : (
-              <UserPlus className="h-6 w-6" />
-            )}
+          <div className="mx-auto mb-3 flex h-28 w-28 items-center justify-center rounded-3xl border border-brand-gold/25 bg-canvas-deep/70 p-2">
+            <img
+              src="/bankrut-logo.png"
+              alt="Logo BANKRUT"
+              className="logo-glow h-full w-full object-contain"
+            />
           </div>
           <h1 className="font-display text-2xl font-bold text-accent">
             {mode === 'login' ? 'Logowanie do konta' : 'Załóż konto typera'}
@@ -135,13 +137,13 @@ export function AuthPage() {
         </div>
 
         {/* Przełącznik trybu */}
-        <div className="mb-6 grid grid-cols-2 rounded-xl bg-canvas-deep p-1">
+        <div className="mb-6 grid grid-cols-2 rounded-xl border border-brand-grape/60 bg-canvas-deep p-1">
           <button
             type="button"
             onClick={() => switchMode('login')}
             className={`cursor-pointer rounded-lg py-2 text-xs font-semibold transition ${
               mode === 'login'
-                ? 'bg-accent text-canvas'
+                ? 'brand-cta font-bold'
                 : 'text-text-secondary hover:text-accent'
             }`}
           >
@@ -152,7 +154,7 @@ export function AuthPage() {
             onClick={() => switchMode('register')}
             className={`cursor-pointer rounded-lg py-2 text-xs font-semibold transition ${
               mode === 'register'
-                ? 'bg-accent text-canvas'
+                ? 'brand-cta font-bold'
                 : 'text-text-secondary hover:text-accent'
             }`}
           >
@@ -262,6 +264,7 @@ export function AuthPage() {
             </Button>
           </form>
         )}
+        </div>
       </Card>
     </div>
   );

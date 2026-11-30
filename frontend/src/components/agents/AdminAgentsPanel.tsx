@@ -151,7 +151,7 @@ export function AdminAgentsPanel() {
             onClick={() => setSubTab('directory')}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
               subTab === 'directory'
-                ? 'bg-accent text-canvas'
+                ? 'brand-cta font-bold'
                 : 'text-text-secondary hover:text-accent'
             }`}
           >
@@ -163,7 +163,7 @@ export function AdminAgentsPanel() {
             onClick={() => setSubTab('ws')}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
               subTab === 'ws'
-                ? 'bg-accent text-canvas'
+                ? 'brand-cta font-bold'
                 : 'text-text-secondary hover:text-accent'
             }`}
           >

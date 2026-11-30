@@ -157,12 +157,12 @@ export function MyBetsPage() {
 
       {/* KPI */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="p-4">
+        <Card className="border-brand-gold/35 p-4">
           <span className="flex items-center gap-1.5 text-xs text-text-secondary">
-            <Wallet className="h-3.5 w-3.5 text-muted" />
+            <Wallet className="h-3.5 w-3.5 text-brand-gold" />
             Aktualne saldo
           </span>
-          <p className="font-numeric mt-1.5 text-2xl font-bold text-accent">
+          <p className="font-numeric mt-1.5 text-2xl font-bold text-brand-gold">
             {formatCurrency(user.currentBankroll)}
           </p>
           <span className="font-numeric text-[11px] text-muted">
@@ -244,7 +244,7 @@ export function MyBetsPage() {
                 }}
                 className={`cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition ${
                   statusFilter === tab.value
-                    ? 'bg-accent text-canvas'
+                    ? 'brand-cta font-bold'
                     : 'text-text-secondary hover:text-accent'
                 }`}
               >

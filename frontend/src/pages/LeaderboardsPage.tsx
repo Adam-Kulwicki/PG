@@ -97,7 +97,7 @@ export function LeaderboardsPage() {
               onClick={() => setActiveTab('users')}
               className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 activeTab === 'users'
-                  ? 'bg-accent text-canvas'
+                  ? 'brand-cta font-bold'
                   : 'text-text-secondary hover:text-accent'
               }`}
             >
@@ -109,7 +109,7 @@ export function LeaderboardsPage() {
               onClick={() => setActiveTab('agents')}
               className={`inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
                 activeTab === 'agents'
-                  ? 'bg-accent text-canvas'
+                  ? 'brand-cta font-bold'
                   : 'text-text-secondary hover:text-accent'
               }`}
             >
@@ -152,24 +152,36 @@ export function LeaderboardsPage() {
           <div className="grid gap-4 md:grid-cols-3">
             {topThree.map((entry, idx) => {
               const rank = idx + 1;
+              const topStripe =
+                rank === 1
+                  ? 'bg-brand-gold'
+                  : rank === 2
+                    ? 'bg-brand-orange'
+                    : 'bg-brand-terracotta';
               const ringStyle =
                 rank === 1
-                  ? 'border-accent/65 bg-surface'
+                  ? 'border-brand-gold/65 bg-surface-elevated'
                   : rank === 2
-                    ? 'border-muted/50 bg-surface/85'
-                    : 'border-muted/30 bg-surface/75';
+                    ? 'border-brand-orange/50 bg-surface/95'
+                    : 'border-brand-terracotta/45 bg-surface/85';
               const winRate =
                 entry.totalBets > 0
                   ? (entry.wonBets / entry.totalBets) * 100
                   : 0;
 
               return (
-                <Card key={entry.id} className={`p-5 ${ringStyle}`}>
+                <Card key={entry.id} className={`overflow-hidden p-0 ${ringStyle}`}>
+                  <div className={`h-1 w-full ${topStripe}`} />
+                  <div className="p-5">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="font-numeric inline-flex items-center gap-1.5 rounded-full bg-canvas-deep px-2.5 py-1 text-xs font-bold text-accent">
+                    <span className="font-numeric inline-flex items-center gap-1.5 rounded-full border border-brand-grape/70 bg-canvas-deep px-2.5 py-1 text-xs font-bold text-accent">
                       <Crown
                         className={`h-3.5 w-3.5 ${
-                          rank === 1 ? 'text-accent' : 'text-muted'
+                          rank === 1
+                            ? 'text-brand-gold'
+                            : rank === 2
+                              ? 'text-brand-orange'
+                              : 'text-brand-terracotta'
                         }`}
                       />
                       #{rank}
@@ -214,6 +226,7 @@ export function LeaderboardsPage() {
                       </span>
                     </div>
                   </div>
+                  </div>
                 </Card>
               );
             })}
@@ -228,25 +241,25 @@ export function LeaderboardsPage() {
               <div className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
-                    <CartesianGrid stroke="rgba(148,137,121,0.18)" strokeDasharray="3 3" />
+                    <CartesianGrid stroke="rgba(147,136,186,0.22)" strokeDasharray="3 3" />
                     <XAxis
                       dataKey="name"
-                      stroke="#948979"
-                      tick={{ fill: '#B8AA96', fontSize: 11 }}
+                      stroke="#9388BA"
+                      tick={{ fill: '#CEC7E3', fontSize: 11 }}
                       tickLine={false}
                     />
                     <YAxis
-                      stroke="#948979"
-                      tick={{ fill: '#B8AA96', fontSize: 11 }}
+                      stroke="#9388BA"
+                      tick={{ fill: '#CEC7E3', fontSize: 11 }}
                       tickLine={false}
                       unit="%"
                     />
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: '#222831',
-                        borderColor: 'rgba(223, 208, 184, 0.35)',
+                        backgroundColor: '#1F2041',
+                        borderColor: 'rgba(240, 162, 2, 0.5)',
                         borderRadius: '12px',
-                        color: '#DFD0B8',
+                        color: '#FAF6EE',
                         fontSize: '12px',
                       }}
                       formatter={(val) => [`${Number(val).toFixed(2)}%`, 'ROI']}
@@ -257,10 +270,10 @@ export function LeaderboardsPage() {
                           key={index}
                           fill={
                             item.roiPct > 0
-                              ? '#7FB086'
+                              ? '#F0A202'
                               : item.roiPct < 0
-                                ? '#C96A63'
-                                : '#948979'
+                                ? '#D95D39'
+                                : '#4B3F72'
                           }
                         />
                       ))}
@@ -310,7 +323,7 @@ export function LeaderboardsPage() {
                       <tr
                         key={entry.id}
                         className={
-                          isMe ? 'bg-accent/10' : 'hover:bg-canvas-deep/40'
+                          isMe ? 'bg-brand-gold/12' : 'hover:bg-canvas-deep/40'
                         }
                       >
                         <td className="font-numeric py-3 pr-3 font-bold text-muted">
@@ -322,7 +335,7 @@ export function LeaderboardsPage() {
                               {entry.name}
                             </span>
                             {isMe && (
-                              <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold text-canvas">
+                              <span className="brand-cta rounded px-1.5 py-0.5 text-[10px] font-bold">
                                 TY
                               </span>
                             )}

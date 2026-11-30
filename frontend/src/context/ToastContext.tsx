@@ -59,10 +59,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((toast) => {
           const borderAccent =
             toast.variant === 'success'
-              ? 'border-positive/50'
+              ? 'border-positive/55'
               : toast.variant === 'error'
-                ? 'border-negative/60'
-                : 'border-accent/40';
+                ? 'border-brand-terracotta/70'
+                : 'border-brand-gold/55';
           const Icon =
             toast.variant === 'success'
               ? CheckCircle2
@@ -74,7 +74,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               ? 'text-positive'
               : toast.variant === 'error'
                 ? 'text-negative'
-                : 'text-accent';
+                : 'text-brand-gold';
 
           return (
             <div

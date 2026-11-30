@@ -45,26 +45,26 @@ export function EquityCurveChart({
     <div style={{ width: '100%', height }}>
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={data} margin={{ top: 10, right: 16, left: 6, bottom: 4 }}>
-          <CartesianGrid stroke="rgba(148, 137, 121, 0.18)" strokeDasharray="3 3" />
+          <CartesianGrid stroke="rgba(147, 136, 186, 0.22)" strokeDasharray="3 3" />
           <XAxis
             dataKey="label"
-            stroke="#948979"
-            tick={{ fill: '#B8AA96', fontSize: 11 }}
+            stroke="#9388BA"
+            tick={{ fill: '#CEC7E3', fontSize: 11 }}
             tickLine={false}
           />
           <YAxis
-            stroke="#948979"
-            tick={{ fill: '#B8AA96', fontSize: 11 }}
+            stroke="#9388BA"
+            tick={{ fill: '#CEC7E3', fontSize: 11 }}
             tickLine={false}
             domain={['auto', 'auto']}
             width={72}
           />
           <Tooltip
             contentStyle={{
-              backgroundColor: '#222831',
-              borderColor: 'rgba(223, 208, 184, 0.35)',
+              backgroundColor: '#1F2041',
+              borderColor: 'rgba(240, 162, 2, 0.5)',
               borderRadius: '12px',
-              color: '#DFD0B8',
+              color: '#FAF6EE',
               fontSize: '12px',
             }}
             formatter={(value) => [
@@ -74,7 +74,7 @@ export function EquityCurveChart({
           />
           {series.length > 1 && (
             <Legend
-              wrapperStyle={{ fontSize: '12px', color: '#DFD0B8' }}
+              wrapperStyle={{ fontSize: '12px', color: '#FAF6EE' }}
             />
           )}
           {series.map((line) => (

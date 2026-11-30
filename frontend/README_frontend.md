@@ -5,12 +5,13 @@ Aplikacja webowa SPA dla platformy **B.A.N.K.R.U.T.** z podziałem ról:
 * **Gość / zwykły użytkownik (`USER`):** **Zakłady Sportowe** (`/`), **Rankingi** (`/leaderboards`) oraz **Moje kupony** (`/my-bets` — wyłącznie po zalogowaniu).
 * **Administrator (`ADMIN`):** dedykowany **Panel Admina** (`/admin`) z tworzeniem agentów AI i konsolą WebSocket (`/ws/agent`), symulacjami Backtestera, wstawianiem kursów (`POST /api/v1/predictions`), rozliczeniami (`settle`), importem ETL (`ingest`) oraz inspektorem użytkowników i diagnostyką (`/health`).
 
-Zaprojektowana w ciemnej palecie barw:
+Zaprojektowana w 5-kolorowej palecie dopasowanej do maskotki **BANKRUT**:
 
-* `#222831` — tło główne (`canvas`)
-* `#393E46` — karty, panele i kupon (`surface`)
-* `#948979` — obramowania, ikony i akcenty drugorzędne (`muted`)
-* `#DFD0B8` — tekst główny, przyciski CTA i aktywne kursy (`accent`)
+* `#1F2041` — Space Indigo (tło główne `canvas`)
+* `#4B3F72` — Vintage Grape (akcentowane powierzchnie, karty, odznaki i stany hover)
+* `#F0A202` — Golden Orange (główne CTA, aktywne kursy, portfel, korona #1)
+* `#F18805` — Tiger Orange (gradient CTA, akcenty interaktywne, podium #2)
+* `#D95D39` — Fiery Terracotta (status `LIVE`, przegrane, akcenty ostrzegawcze, podium #3)
 
 ## Uruchomienie lokalne (tryb deweloperski)
 

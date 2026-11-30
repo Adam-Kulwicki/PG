@@ -13,14 +13,13 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const BUTTON_VARIANT_STYLES: Record<ButtonVariant, string> = {
-  primary:
-    'bg-accent text-canvas font-semibold hover:bg-accent/90 active:bg-accent/80 shadow-sm',
+  primary: 'brand-cta font-bold active:scale-[0.99]',
   secondary:
-    'bg-surface-elevated text-accent border border-muted/35 hover:border-accent/50 hover:bg-surface-hover',
+    'bg-surface-elevated text-accent border border-muted/35 hover:border-brand-gold/60 hover:bg-surface-hover',
   ghost:
-    'bg-transparent text-text-secondary hover:bg-surface hover:text-accent',
+    'bg-transparent text-text-secondary hover:bg-surface-elevated/85 hover:text-accent',
   danger:
-    'bg-negative/15 text-negative border border-negative/40 hover:bg-negative/25',
+    'bg-brand-terracotta/18 text-negative border border-brand-terracotta/50 hover:bg-brand-terracotta/28',
 };
 
 const BUTTON_SIZE_STYLES: Record<ButtonSize, string> = {
@@ -59,7 +58,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`panel-border rounded-2xl bg-surface/90 shadow-lg shadow-black/20 ${className}`}
+      className={`panel-border rounded-2xl bg-surface/92 shadow-lg shadow-canvas-deep/55 ${className}`}
     >
       {children}
     </div>
@@ -72,7 +71,7 @@ export function Input({
 }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
-      className={`w-full rounded-xl border border-muted/30 bg-canvas-deep px-3.5 py-2 text-sm text-accent placeholder:text-muted/70 transition focus:border-accent/70 focus:outline-none ${className}`}
+      className={`w-full rounded-xl border border-muted/35 bg-canvas-deep px-3.5 py-2 text-sm text-accent placeholder:text-muted/75 transition focus:border-brand-gold/80 focus:outline-none ${className}`}
       {...props}
     />
   );
@@ -85,7 +84,7 @@ export function Select({
 }: SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={`w-full rounded-xl border border-muted/30 bg-canvas-deep px-3 py-2 text-sm text-accent transition focus:border-accent/70 focus:outline-none ${className}`}
+      className={`w-full rounded-xl border border-muted/35 bg-canvas-deep px-3 py-2 text-sm text-accent transition focus:border-brand-gold/80 focus:outline-none ${className}`}
       {...props}
     >
       {children}
@@ -102,7 +101,7 @@ export function SportBadge({ sport }: { sport: SportCode | string }) {
   };
   const label = labels[sport.toUpperCase()] ?? sport;
   return (
-    <span className="inline-flex items-center rounded-md border border-muted/35 bg-canvas-deep px-2 py-0.5 text-[11px] font-medium tracking-wide text-accent uppercase">
+    <span className="inline-flex items-center rounded-md border border-brand-grape bg-brand-grape/55 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-accent uppercase">
       {label}
     </span>
   );
@@ -112,15 +111,15 @@ export function MatchStatusBadge({ status }: { status: MatchStatus | string }) {
   const upper = status.toUpperCase();
   if (upper === 'LIVE') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/40 bg-warning/15 px-2.5 py-0.5 text-[11px] font-semibold text-warning">
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-warning" />
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-terracotta/60 bg-brand-terracotta/20 px-2.5 py-0.5 text-[11px] font-bold text-negative">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand-terracotta" />
         LIVE
       </span>
     );
   }
   if (upper === 'SCHEDULED') {
     return (
-      <span className="inline-flex items-center rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-medium text-accent">
+      <span className="inline-flex items-center rounded-full border border-brand-gold/40 bg-brand-gold/12 px-2.5 py-0.5 text-[11px] font-medium text-brand-gold">
         Nadchodzący
       </span>
     );
@@ -134,13 +133,13 @@ export function MatchStatusBadge({ status }: { status: MatchStatus | string }) {
   }
   if (upper === 'POSTPONED') {
     return (
-      <span className="inline-flex items-center rounded-full border border-warning/35 bg-warning/10 px-2.5 py-0.5 text-[11px] font-medium text-warning">
+      <span className="inline-flex items-center rounded-full border border-brand-orange/45 bg-brand-orange/15 px-2.5 py-0.5 text-[11px] font-medium text-brand-orange">
         Przełożony
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center rounded-full border border-negative/40 bg-negative/10 px-2.5 py-0.5 text-[11px] font-medium text-negative">
+    <span className="inline-flex items-center rounded-full border border-brand-terracotta/45 bg-brand-terracotta/15 px-2.5 py-0.5 text-[11px] font-medium text-negative">
       {upper === 'CANCELLED' ? 'Odwołany' : status}
     </span>
   );
@@ -157,20 +156,20 @@ export function BetStatusBadge({ status }: { status: BetStatus | string }) {
   }
   if (upper === 'LOST') {
     return (
-      <span className="inline-flex items-center rounded-full border border-negative/45 bg-negative/15 px-2.5 py-0.5 text-[11px] font-semibold text-negative">
+      <span className="inline-flex items-center rounded-full border border-brand-terracotta/55 bg-brand-terracotta/20 px-2.5 py-0.5 text-[11px] font-semibold text-negative">
         PRZEGRANY
       </span>
     );
   }
   if (upper === 'VOID') {
     return (
-      <span className="inline-flex items-center rounded-full border border-muted/40 bg-muted/15 px-2.5 py-0.5 text-[11px] font-semibold text-text-secondary">
+      <span className="inline-flex items-center rounded-full border border-muted/40 bg-brand-grape/35 px-2.5 py-0.5 text-[11px] font-semibold text-text-secondary">
         ZWROT
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center rounded-full border border-warning/40 bg-warning/15 px-2.5 py-0.5 text-[11px] font-semibold text-warning">
+    <span className="inline-flex items-center rounded-full border border-brand-gold/45 bg-brand-gold/15 px-2.5 py-0.5 text-[11px] font-semibold text-brand-gold">
       OCZEKUJĄCY
     </span>
   );
@@ -179,7 +178,7 @@ export function BetStatusBadge({ status }: { status: BetStatus | string }) {
 export function LoadingState({ label = 'Ładowanie danych...' }: { label?: string }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 py-14 text-text-secondary">
-      <Loader2 className="h-7 w-7 animate-spin text-accent" />
+      <Loader2 className="h-7 w-7 animate-spin text-brand-gold" />
       <p className="text-sm">{label}</p>
     </div>
   );
@@ -195,8 +194,8 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="panel-border flex flex-col items-center justify-center rounded-2xl bg-surface/60 px-6 py-12 text-center">
-      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-muted/30 bg-canvas-deep text-muted">
+    <div className="panel-border flex flex-col items-center justify-center rounded-2xl bg-surface/70 px-6 py-12 text-center">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-brand-gold/30 bg-canvas-deep text-brand-gold">
         <Inbox className="h-6 w-6" />
       </div>
       <h3 className="font-display text-base font-semibold text-accent">{title}</h3>
@@ -268,13 +267,13 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-canvas-deep/80 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
       <div
-        className={`panel-border-strong w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl`}
+        className={`panel-border-strong w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl bg-surface p-6 shadow-2xl shadow-canvas-deep/80`}
       >
         <div className="mb-4 flex items-center justify-between gap-4 border-b border-muted/25 pb-3">
           <h2 className="font-display text-lg font-semibold text-accent">{title}</h2>

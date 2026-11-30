@@ -391,11 +391,10 @@ pub async fn sync(state: &AppState, include_history: bool) -> AppResult<usize> {
         let lower = tour.to_ascii_lowercase();
 
         if include_history {
-            let years = if state.config.ingest_tennis_years.is_empty() {
-                vec![current_year - 2, current_year - 1]
-            } else {
-                state.config.ingest_tennis_years.clone()
-            };
+            let years = crate::config::resolve_history_years(
+                state.config.ingest_tennis_start_year,
+                current_year,
+            );
 
             for year in years {
                 let url = format!(

@@ -5,9 +5,10 @@ use backend::{
     ingest::{
         choose_match_date,
         cs2::{
-            build_pandascore_past_range, extract_csv_bytes, infer_tier_from_filename,
-            normalize_cs2_team_name, parse_kaggle_cs2_csv, parse_kaggle_dataset_version,
-            parse_pandascore_matches, parse_pandascore_tournament_rosters, KAGGLE_CS2_FILE,
+            build_pandascore_past_range, extract_csv_bytes, filter_cs2_matches_from_year,
+            infer_tier_from_filename, normalize_cs2_team_name, parse_kaggle_cs2_csv,
+            parse_kaggle_dataset_version, parse_pandascore_matches,
+            parse_pandascore_tournament_rosters, KAGGLE_CS2_FILE,
         },
         merge_existing_match, merge_match_details, select_matching_row, ExistingMatchRow,
         IngestedMatch, IngestedParticipant,
@@ -34,6 +35,19 @@ fn parses_kaggle_cs2_csv_fixture() {
 
     let matches = parse_kaggle_cs2_csv(csv_content, tier.as_deref()).unwrap();
     assert_eq!(matches.len(), 2);
+
+    // Filtr `INGEST_CS2_START_YEAR`: oba mecze z fixture są z 2025 r., więc 2025 zostawia oba, a 2026 odrzuca.
+    assert_eq!(
+        filter_cs2_matches_from_year(matches.clone(), Some(2025)).len(),
+        2
+    );
+    assert!(filter_cs2_matches_from_year(matches.clone(), Some(2026)).is_empty());
+    let mut mixed = matches.clone();
+    mixed[0].match_date = dt("2024-08-10T14:00:00Z");
+    let from_2025 = filter_cs2_matches_from_year(mixed, Some(2025));
+    assert_eq!(from_2025.len(), 1);
+    assert_eq!(from_2025[0].external_ids["cs2_kaggle"], 1001);
+    assert_eq!(filter_cs2_matches_from_year(matches.clone(), None).len(), 2);
 
     // 1. IEM Cologne 2025 (Bo1 bez osobnego wiersza is_total=True, spada do jedynego wiersza mapy)
     let bo1 = &matches[0];

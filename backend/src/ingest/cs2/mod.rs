@@ -9,9 +9,9 @@ pub mod pandascore;
 pub mod teams;
 
 pub use kaggle_csv::{
-    extract_csv_bytes, infer_tier_from_filename, parse_kaggle_cs2_csv,
-    parse_kaggle_dataset_version, sync_kaggle_csv, CS2_CACHE_CSV_PATH, CS2_CACHE_VERSION_PATH,
-    KAGGLE_CS2_DATASET, KAGGLE_CS2_FILE,
+    extract_csv_bytes, filter_cs2_matches_from_year, infer_tier_from_filename,
+    parse_kaggle_cs2_csv, parse_kaggle_dataset_version, sync_kaggle_csv, CS2_CACHE_CSV_PATH,
+    CS2_CACHE_VERSION_PATH, KAGGLE_CS2_DATASET, KAGGLE_CS2_FILE,
 };
 pub use pandascore::{
     build_pandascore_past_range, parse_pandascore_matches, parse_pandascore_tournament_rosters,

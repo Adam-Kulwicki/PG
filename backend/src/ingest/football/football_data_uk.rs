@@ -46,16 +46,10 @@ pub fn football_data_uk_season_url(div_code: &str, season_start: i32) -> String 
     format!("https://football-data.co.uk/mmz4281/{code}/{div_code}.csv")
 }
 
-/// Parsuje zapis sezonu z `INGEST_FOOTBALL_SEASONS` (`2023-24`, `2023/24`, `2023-2024` lub `2023`)
+/// Parsuje zapis sezonu z `INGEST_FOOTBALL_START_SEASON` (`2023-24`, `2023/24`, `2023-2024` lub `2023`)
 /// na rok startu sezonu.
 pub fn parse_football_season_year(raw: &str) -> Option<i32> {
-    let cleaned = raw.trim().replace('/', "-");
-    let start_part = cleaned.split('-').next()?.trim();
-    if start_part.len() != 4 {
-        return None;
-    }
-    let year = start_part.parse::<i32>().ok()?;
-    (1900..=2100).contains(&year).then_some(year)
+    crate::config::parse_start_year(raw)
 }
 
 fn build_header_index(header_line: &str) -> HashMap<String, usize> {
@@ -86,9 +80,15 @@ fn col_f64(fields: &[&str], idx: &HashMap<String, usize>, name: &str) -> Option<
 
 /// Parsuje datę `DD/MM/YYYY` (lub starsze `DD/MM/YY`) oraz opcjonalną godzinę `HH:MM` (UTC).
 fn parse_fduk_datetime(date_str: &str, time_str: Option<&str>) -> Option<DateTime<Utc>> {
-    let date = NaiveDate::parse_from_str(date_str.trim(), "%d/%m/%Y")
-        .or_else(|_| NaiveDate::parse_from_str(date_str.trim(), "%d/%m/%y"))
-        .ok()?;
+    let trimmed = date_str.trim();
+    // W `chrono` format `%Y` akceptuje też rok dwucyfrowy i zapisuje go jako `00XX` zamiast `20XX`,
+    // dlatego dobieramy format jawnie na podstawie długości ostatniego członu daty.
+    let date_format = match trimmed.rsplit('/').next().map(str::len) {
+        Some(2) => "%d/%m/%y",
+        Some(4) => "%d/%m/%Y",
+        _ => return None,
+    };
+    let date = NaiveDate::parse_from_str(trimmed, date_format).ok()?;
     let time = time_str
         .and_then(|t| NaiveTime::parse_from_str(t.trim(), "%H:%M").ok())
         .unwrap_or(NaiveTime::MIN);

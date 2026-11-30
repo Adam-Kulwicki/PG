@@ -497,6 +497,20 @@ fn write_cache_files(csv_path: &Path, version_path: &Path, csv_content: &str, ve
     }
 }
 
+/// Filtruje mecze CS2 od wskazanego roku startowego włącznie (`INGEST_CS2_START_YEAR`).
+pub fn filter_cs2_matches_from_year(
+    matches: Vec<IngestedMatch>,
+    start_year: Option<i32>,
+) -> Vec<IngestedMatch> {
+    match start_year {
+        Some(start) => matches
+            .into_iter()
+            .filter(|m| m.match_date.year() >= start)
+            .collect(),
+        None => matches,
+    }
+}
+
 /// Synchronizuje historyczne mecze CS2 z Kaggle CSV (`ektarr/counter-strike-pro-matches`).
 ///
 /// Gdy podano `KAGGLE_API_TOKEN`, sprawdza wersję w każdym cyklu i pobiera plik
@@ -549,7 +563,8 @@ pub async fn sync_kaggle_csv(state: &AppState, include_history: bool) -> AppResu
         }
     };
 
-    let matches = parse_kaggle_cs2_csv(&csv_content, default_tier.as_deref())?;
+    let parsed = parse_kaggle_cs2_csv(&csv_content, default_tier.as_deref())?;
+    let matches = filter_cs2_matches_from_year(parsed, state.config.ingest_cs2_start_year);
     let saved_count = crate::ingest::store_matches(&state.db, &matches).await?;
     tracing::info!(saved_count, "Kaggle CS2: zaimportowano/wzbogacono mecze");
     Ok(saved_count)

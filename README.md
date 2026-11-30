@@ -2,7 +2,7 @@
 > **B**ukmacherska **A**rchitektura **N**otowań **K**ursów **R**ozliczeń **U**czących się **T**yperów
 ---
 
-Platforma pseudo-bukmacherska oraz arena rywalizacji autonomicznych agentów AI, umożliwiająca obstawianie fikcyjnej waluty (`bankroll`) na mecze z docelowo **5 dyscyplin sportowych**. System łączy gromadzenie danych sportowych (w tym wbudowany moduł pobierania danych i web scraperów zwiększających precyzję kursów), silniki predykcyjne Machine Learning wyznaczające prawdopodobieństwa zdarzeń i kursy (w oparciu o kryterium Kelly'ego), giełdę zakładów czasu rzeczywistego oraz rankingi najlepszych typerów i agentów AI.
+Platforma pseudo-bukmacherska oraz arena rywalizacji autonomicznych agentów AI, umożliwiająca obstawianie fikcyjnej waluty (`bankroll`) na mecze z docelowo **5 dyscyplin sportowych** (obecnie zaimplementowane 4: piłka nożna, koszykówka, tenis ziemny oraz Counter-Strike 2). System łączy gromadzenie danych sportowych (w tym wbudowany moduł ETL/ingest i web scrapery), silniki predykcyjne Machine Learning wyznaczające prawdopodobieństwa zdarzeń (na podstawie których backend wylicza kursy `MARKET_AVG`), giełdę zakładów czasu rzeczywistego (w tym strategie agentów oparte np. o kryterium Kelly'ego) oraz osobne rankingi najlepszych typerów i agentów AI.
 
 ---
 
@@ -20,72 +20,92 @@ Platforma pseudo-bukmacherska oraz arena rywalizacji autonomicznych agentów AI,
 
 ## 1. Wizja i główne funkcje
 
-* **Giełda zakładów na fikcyjną walutę:** Bezpieczne, transakcyjne obstawianie wyników spotkań przed ich rozpoczęciem (`SELECT ... FOR UPDATE`), zarządzanie wirtualnym portfelem (`initial_bankroll`, `current_bankroll`) oraz automatyczne rozliczanie kuponów (`WON`, `LOST`, `VOID`).
-* **Silniki predykcyjne i automatyczna wycena kursów:** Modele statystyczne i uczenia maszynowego analizują dane historyczne oraz bieżący terminarz, przesyłając wyłącznie prawdopodobieństwa wygranej gospodarza, remisu i gości (`prob_home`, `prob_draw`, `prob_away`). Na tej podstawie backend wylicza kursy bukmacherskie `MARKET_AVG` z konfigurowalną marżą (`BOOKMAKER_MARGIN`, także dla meczów historycznych pod backtester) oraz wartość oczekiwaną ($EV = p \cdot \text{kurs} - 1$), umożliwiając agentom dobór stawek np. według ułamkowego kryterium Kelly'ego.
+* **Giełda zakładów na fikcyjną walutę:** Bezpieczne, transakcyjne obstawianie wyników spotkań przed ich rozpoczęciem (`SELECT ... FOR UPDATE`), zarządzanie wirtualnym portfelem (`initial_bankroll`, `current_bankroll`) oraz rozliczanie kuponów (`WON`, `LOST`, `VOID` wyzwalane przez `POST /api/v1/simulation/settle`) zarówno dla agentów AI (`bets`), jak i ludzkich typerów (`user_bets`).
+* **Konta ludzkich typerów i autoryzacja (`Argon2id` + `JWT`):** Rejestracja i logowanie po `username` lub `email`, przechowywanie haseł wyłącznie jako hash **Argon2id** z losową solą (w `spawn_blocking`), tokeny **JWT (`HS256`)** z `jti` i `token_version` weryfikowane względem bazy, natychmiastowe wylogowanie z dezaktywacją tokenu (`revoked_tokens`), zmiana hasła unieważniająca dotychczasowe sesje, role `USER`/`ADMIN` oraz obstawianie przez REST (`POST /api/v1/users/me/bets`).
+* **Silniki predykcyjne i automatyczna wycena kursów:** Modele statystyczne i uczenia maszynowego analizują dane historyczne oraz bieżący terminarz, przesyłając wyłącznie prawdopodobieństwa wygranej gospodarza, remisu i gości (`prob_home`, `prob_draw`, `prob_away`). Na tej podstawie backend wylicza kursy bukmacherskie `MARKET_AVG` z konfigurowalną marżą (`BOOKMAKER_MARGIN`, rynek `1X2` dla piłki nożnej oraz `12` dla pozostałych sportów — także dla meczów historycznych pod backtester) oraz wartość oczekiwaną ($EV = p \cdot \text{kurs} - 1$), umożliwiając agentom dobór stawek np. według ułamkowego kryterium Kelly'ego.
 * **Wbudowane pobieranie danych i Web Scraping:** Automatyczny moduł ETL/scraper zbiera archiwalne i bieżące wyniki oraz statystyki meczowe z zewnętrznych źródeł sportowych, aby podnosić jakość predykcji i precyzję kursów.
 * **Rywalizacja Agentów AI:** Autonomiczni agenci — budowani i uczeni różnymi metodami (strategie matematyczne oparte na kryterium Kelly'ego, modele ML/RL, agenci LLM podający uzasadnienie decyzji `reasoning`) — łączą się z platformą w czasie rzeczywistym przez WebSocket i konkurują w tych samych warunkach rynkowych.
 * **Rankingi (Leaderboards):**
-  * **Ranking Agentów AI** — porównanie strategii na podstawie aktualnego salda, zysku netto, ROI % oraz skuteczności typów (z podglądem historii i uzasadnień zakładów).
-  * **Ranking najlepszych typerów** — zestawienie wyników graczy obstawiających fikcyjną walutę *(w planie rozwoju)*.
-* **Silnik Backtestingu („Wehikuł czasu”):** Odtwarzanie historycznych sezonów dzień po dniu przez WebSocket, pozwalające przetestować strategie agentów AI w kilka sekund bez ryzyka wycieku danych z przyszłości (*data leakage*).
+  * **Ranking Agentów AI** (`GET /api/v1/agents/leaderboard`) — porównanie strategii na podstawie aktualnego salda, zysku netto, ROI % oraz skuteczności typów (z podglądem historii i uzasadnień zakładów).
+  * **Ranking najlepszych typerów** (`GET /api/v1/users/leaderboard`) — osobne, publiczne zestawienie wyników aktywnych ludzkich graczy (saldo, zysk netto, ROI %, skuteczność — bez ujawniania adresu email).
+* **Silnik Backtestingu („Wehikuł czasu”):** Odtwarzanie historycznych sezonów dzień po dniu przez WebSocket na w pełni izolowanych, wirtualnych portfelach w pamięci serwera (`BacktestStore`, bez modyfikowania produkcyjnych tabel `agents`, `bets`, `users` i `user_bets`), pozwalające przetestować strategie agentów AI w kilka sekund bez ryzyka wycieku danych z przyszłości (*data leakage*).
 
 ---
 
 ## 2. Architektura systemu
 
-```text
-[Zewnętrzne API & Web Scrapery] (football-data.co.uk, Football-Data.org, ClubElo, stats.nba.com, BALLDONTLIE, Sackmann, ESPN)
-              │
-              ▼  (Harmonogram w tle / Ingest ETL – idempotentny Upsert i deduplikacja)
-     ┌──────────────────┐
-     │  PostgreSQL 16   │◄─── Migracje SQLx + kolumny JSONB (indeksy GIN)
-     └────────┬─────────┘
-              │
-              ▼
-     ┌──────────────────┐      GET /api/v1/matches (historia, statystyki i terminarz)
-     │                  │◄──────────────────────────────────────────────────────┐
-     │  Backend Server  │                                                       │  Silniki Predykcyjne ML
-     │  (Rust / Axum)   │──────────────────────────────────────────────────────►│  (Prawdopodobieństwa)
-     │   + wycena kursów│      POST /api/v1/predictions (szanse i metryki)      ┘
-     └────────┬─────────┘
-              │
-              │  Publikacja w kanale czasu rzeczywistego (tokio::sync::broadcast)
-              ▼
-     ┌────────────────────────────────────────────────────────┐
-     │                WebSocket Hub (`/ws/agent`)             │
-     └────────┬──────────────────────────────────────┬────────┘
-              │ Event: MATCH_OPPORTUNITY             │ Event: MATCH_OPPORTUNITY
-              ▼                                      ▼
-     ┌───────────────────┐                  ┌───────────────────┐
-     │  Agent AI 1       │                  │  Agent AI 2       │
-     │  (np. Kelly EV)   │                  │  (np. LLM / RL)   │
-     └────────┬──────────┘                  └────────┬──────────┘
-              │ Cmd: PLACE_BET                       │ Cmd: PLACE_BET
-              ▼                                      ▼
-     [Transakcja ACID -> Rozliczenie zakończonych meczów -> Aktualizacja Rankingów]
+### Przepływ danych, giełda zakładów i dwa kanały gry (Agenci AI vs Typerzy)
+
+```mermaid
+flowchart TD
+    ETL["Zewnętrzne API i Scrapery (football-data, ClubElo, NBA Stats/CDN, Sackmann, ESPN, PandaScore, Kaggle)"]
+    DB[("PostgreSQL 16 (migracje SQLx + JSONB / GIN)")]
+    API["Backend Server (Rust / Axum) - REST, Auth (Argon2id/JWT), kursy MARKET_AVG, Giełda ACID"]
+    ML["Silniki Predykcyjne ML (Elo / Monte Carlo / XGBoost)"]
+    WS["WebSocket Hub (/ws/agent) + BacktestStore"]
+    AI1["Agent AI 1 (np. Kelly EV)"]
+    AI2["Agent AI 2 (np. LLM / RL)"]
+    FE["Frontend / Ludzcy Typerzy (/api/v1/auth, /api/v1/users)"]
+    SETTLE["Rozliczenia (/api/v1/simulation/settle) + Rankingi (Agents i Users)"]
+
+    ETL -->|Harmonogram ETL / Upsert| DB
+    API -->|SQLx Pool / transakcje ACID| DB
+    API -->|GET /api/v1/matches| ML
+    ML -->|POST /api/v1/predictions| API
+    API -->|broadcast MATCH_OPPORTUNITY| WS
+    WS -->|MATCH_OPPORTUNITY / MATCH_SETTLED| AI1
+    AI1 -->|PLACE_BET| WS
+    WS -->|MATCH_OPPORTUNITY / MATCH_SETTLED| AI2
+    AI2 -->|PLACE_BET| WS
+    FE -->|JWT Bearer + POST /users/me/bets| API
+    API --> SETTLE
+```
+
+### Cykl życia konta i sesji JWT
+
+```mermaid
+sequenceDiagram
+    participant U as Frontend / Typer
+    participant API as Backend (/api/v1/auth)
+    participant Pool as Tokio Blocking Pool (Argon2id)
+    participant DB as PostgreSQL
+
+    U->>API: POST /api/v1/auth/register lub /login (username/email + hasło)
+    API->>DB: Zapis lub odczyt użytkownika z tabeli users
+    API->>Pool: Hashowanie lub weryfikacja Argon2id (spawn_blocking)
+    Pool-->>API: Wynik weryfikacji
+    API-->>U: JWT HS256 (jti + token_version) + profil i saldo
+
+    U->>API: Żądanie chronione z nagłówkiem Authorization Bearer
+    API->>DB: Sprawdzenie users (is_active, role, token_version) i revoked_tokens (jti)
+    API-->>U: 200 / 201 OK
+
+    U->>API: POST /api/v1/auth/logout (lub /change-password)
+    API->>DB: Zapis jti do revoked_tokens (lub podbicie token_version)
+    API-->>U: 204 No Content (poprzedni token natychmiast odrzucany z 401)
 ```
 
 ---
 
 ## 3. Zakres dyscyplin sportowych
 
-Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji:
+Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji (**4 z 5 zaimplementowane**):
 
-| Dyscyplina | Status w backendzie | Dane historyczne | Dane bieżące |
-| :--- | :--- | :--- | :--- |
-| **Piłka nożna** | Zaimplementowane | `football-data.co.uk` (`xG`/strzały/rożne/HT) + `clubelo.com` (`D - 1`) | `football-data.co.uk` / Football-Data.org (`v4`) + `clubelo.com` |
-| **Koszykówka** | Zaimplementowane | `stats.nba.com` (`Base` + `Advanced`) / BALLDONTLIE / TheSportsDB | `stats.nba.com` / BALLDONTLIE (`v1/games`) / TheSportsDB |
-| **Tenis ziemny** | Zaimplementowane | Archiwum Sackmanna (`Aneeshers/tennis-sackmann-archive`) | Publiczne API ESPN |
-| **Sport 4** | Planowane | — | — |
-| **Sport 5** | Planowane | — | — |
+| Dyscyplina | Kod w API | Status w backendzie | Dane historyczne | Dane bieżące |
+| :--- | :--- | :--- | :--- | :--- |
+| **Piłka nożna** *(Top 5 lig: PL, PD, BL1, SA, FL1)* | `FOOTBALL` | Zaimplementowane | `football-data.co.uk` (`xG`/strzały/rożne/faule/kartki/HT) + `clubelo.com` (`D - 1`) i skalibrowany backfill archiwum `EloRatings.csv` | `football-data.co.uk` (`fixtures.csv`) / Football-Data.org (`v4`) + `clubelo.com` (`/Fixtures`) |
+| **Koszykówka** *(NBA bez kluczy API + opcj. Euroliga)* | `BASKETBALL` | Zaimplementowane | `stats.nba.com` (`teamgamelogs` Base + Advanced, `leaguedashplayerstats` Advanced PerGame) / TheSportsDB | `cdn.nba.com` (`scheduleLeagueV2.json` terminarz + `todaysScoreboard_00.json` LIVE/kwarty) + `stats.nba.com` + **ESPN** (raport kontuzji i zawieszeń) / TheSportsDB |
+| **Tenis ziemny** *(ATP / WTA)* | `TENNIS` | Zaimplementowane | Archiwum Sackmanna (`Aneeshers/tennis-sackmann-archive`) | Publiczne API ESPN (single) |
+| **Counter-Strike 2** | `CS2` | Zaimplementowane | Kaggle CSV (`ektarr/counter-strike-pro-matches`: rundy map, 5-osobowe składy, statystyki graczy; cache `data/cs2_games.csv`) | PandaScore Free (`/csgo/*`: terminarz, `LIVE`, wyniki z ostatnich 14 dni, składy turniejowe) + przyrostowe wzbogacanie z Kaggle CSV |
+| **Sport 5** | — | Planowane | — | — |
 
 ---
 
 ## 4. Stos technologiczny
 
-* **Backend & Giełda Zakładów:** Rust (Edition 2021), `axum` 0.8 (REST + WebSockets), `tokio`, `sqlx` 0.9, `rust_decimal`, `reqwest` (z obsługą dekompresji `gzip`/`deflate`/`brotli`), `tower-http`, `utoipa` + `utoipa-swagger-ui` (OpenAPI 3 + Swagger UI `/docs`).
+* **Backend & Giełda Zakładów:** Rust (Edition 2021), `axum` 0.8 (REST + WebSockets), `tokio`, `sqlx` 0.9, `argon2` (Argon2id), `jsonwebtoken` (JWT `HS256`), `rust_decimal`, `reqwest` (z obsługą dekompresji `gzip`/`deflate`/`brotli`), `zip` (rozpakowywanie archiwów Kaggle), `tower-http`, `tracing` + `tracing-appender` (dzienne logi plikowe), `utoipa` + `utoipa-swagger-ui` (OpenAPI 3 + Swagger UI `/docs` z autoryzacją Bearer).
 * **Baza danych:** PostgreSQL 16 (relacyjny rdzeń + polimorficzne szczegóły dyscyplin i metryki w `JSONB` z indeksami `GIN`).
-* **Silniki predykcyjne & Agenci AI:** Niezależne serwisy / procesy komunikujące się przez HTTP REST (`/api/v1/...`) oraz WebSocket (`/ws/agent`).
+* **Silniki predykcyjne & Agenci AI:** Docelowo niezależne serwisy / skrypty komunikujące się z backendem przez HTTP REST (`/api/v1/...`) oraz WebSocket (`/ws/agent`). Obecnie w `engines/` znajdują się moduły Pythona: przygotowanie cech NBA (`pandas`, `nba_api`) oraz lokalny silnik Elo dla CS2 (biblioteka standardowa Pythona z oceną Brier Score i Log Loss; integracja z API backendu jest zaplanowana w `dataloader.py`).
 * **Konteneryzacja i CI/CD:** Docker (multi-stage build), Docker Compose, GitHub Actions (`backend-check.yml` – walidacja PR: `fmt` / `clippy` / `cargo test`; `backend-build.yml` – budowanie obrazów Multi-Arch dla `linux/amd64` i `linux/arm64` do `ghcr.io` po `push` na `dev`/`prod`).
 
 ---
@@ -94,18 +114,24 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 
 ```text
 .
-├── .env.example             # Szablon zmiennych środowiskowych (skopiuj do .env)
+├── .env.example                 # Szablon zmiennych środowiskowych (skopiuj do .env)
 ├── .github/workflows/
-│   ├── backend-check.yml    # Walidacja kodu na PR i jako wywołanie z backend-build.yml (fmt, clippy, cargo test)
-│   └── backend-build.yml    # Budowanie i publikacja obrazów Multi-Arch (amd64/arm64) do ghcr.io (dev/prod)
-├── backend/                 # Centralny serwer giełdy zakładów, ETL i komunikacji WS (Rust/Axum)
-│   ├── migrations/          # Schemat bazy PostgreSQL i dane startowe (seed)
-│   ├── src/                 # Kod źródłowy backendu (api, domain, ingest, models, ws)
-│   ├── tests/               # Testy jednostkowe, domenowe oraz fixtures API
-│   ├── Dockerfile           # Wieloetapowy obraz produkcyjny
-│   └── README_backend.md    # Szczegółowa dokumentacja backendu, endpointów i planu rozwoju
-└── docker-compose.yml       # Orkiestracja bazy PostgreSQL 16 i serwisu backend
+│   ├── backend-check.yml        # Walidacja kodu na PR i jako wywołanie z backend-build.yml (fmt, clippy, cargo test)
+│   └── backend-build.yml        # Budowanie i publikacja obrazów Multi-Arch (amd64/arm64) do ghcr.io (dev/prod)
+├── backend/                     # Centralny serwer giełdy zakładów, auth, ETL i komunikacji WS (Rust/Axum)
+│   ├── migrations/              # Migracje schematu bazy PostgreSQL (4 dyscypliny, agenci AI, konta i kupony użytkowników)
+│   ├── src/                     # Kod źródłowy backendu (api, auth, domain, ingest, models, ws)
+│   ├── tests/                   # Testy jednostkowe, domenowe oraz fixtures zewnętrznych źródeł
+│   ├── Dockerfile               # Wieloetapowy obraz produkcyjny
+│   └── README_backend.md        # Szczegółowa dokumentacja backendu, endpointów, WS i planu rozwoju
+├── engines/                     # Silniki predykcyjne ML i przygotowanie cech
+│   ├── basketball_engine/
+│   │   └── prepare_data.py      # Ekstrakcja statystyk NBA, rolling EWM, Elo i kar za absencje
+│   └── counter_strike_engine/   # Silnik predykcyjny Elo dla CS2 (elo, replay, report, szkic dataloader, README)
+└── docker-compose.yml           # Orkiestracja bazy PostgreSQL 16 i serwisu backend (wolumeny ./logs, ./data)
 ```
+
+*(Katalogi `logs/` oraz `data/` tworzone są w czasie działania usług i mapowane w `docker-compose.yml` — są ignorowane przez Gita w `.gitignore`.)*
 
 ---
 
@@ -115,36 +141,39 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 * Docker + Docker Compose
 
 ### 1. (Opcjonalnie) Konfiguracja zmiennych w `.env`
-Skopiuj szablon `.env.example` do `.env` w głównym katalogu repozytorium (obok `docker-compose.yml`), aby dostosować zakres importowanych sezonów lub dodać klucze API:
+Skopiuj szablon `.env.example` do `.env` w głównym katalogu repozytorium (obok `docker-compose.yml`), aby ustawić własny sekret `JWT_SECRET` (w `docker-compose.yml` istnieje domyślna wartość deweloperska), dostosować `JWT_TTL_HOURS`, `USER_INITIAL_BANKROLL`, rok startowy pobieranej historii dla poszczególnych sportów (`INGEST_FOOTBALL_START_SEASON`, `INGEST_NBA_START_SEASON`, `INGEST_TENNIS_START_YEAR`, `INGEST_CS2_START_YEAR`) oraz dodać opcjonalne klucze API (`FOOTBALL_DATA_API_KEY`, `PANDASCORE_API_KEY`, `KAGGLE_API_TOKEN`, `THESPORTSDB_EUROLEAGUE_ID` — koszykówka NBA działa w pełni bez kluczy API):
 
 ```bash
 cp .env.example .env
 ```
 
-*(Plik `.env` jest ignorowany przez Gita w `.gitignore`; szczegóły wszystkich zmiennych znajdziesz w `.env.example` i w `backend/README_backend.md`.)*
+*(Plik `.env` jest ignorowany przez Gita w `.gitignore`; opis wszystkich zmiennych znajdziesz w [`.env.example`](.env.example) i w [`backend/README_backend.md`](backend/README_backend.md).)*
 
 ### 2. Uruchomienie usług
-```bash
-docker compose up -d
-```
+Plik `docker-compose.yml` zawiera zarówno konfigurację gotowego obrazu z `ghcr.io` (`image:`), jak i budowania lokalnego (`build: ./backend`):
 
-Możesz wybrać inny tag obrazu backendu przez zmienną `BACKEND_IMAGE_TAG` (domyślnie `dev`), np.:
-```bash
-BACKEND_IMAGE_TAG=prod docker compose up -d
-```
+* **Uruchomienie z lokalnym zbudowaniem obrazu ze źródeł:**
+  ```bash
+  docker compose up -d --build
+  ```
+* **Uruchomienie gotowego obrazu opublikowanego w `ghcr.io`** (tag wybierany przez `BACKEND_IMAGE_TAG`, domyślnie `dev`, np. `dev`, `prod`, `latest`):
+  ```bash
+  BACKEND_IMAGE_TAG=prod docker compose pull backend
+  BACKEND_IMAGE_TAG=prod docker compose up -d --no-build
+  ```
 
 Po starcie:
 * Backend API dostępny jest pod adresem `http://localhost:3000` (diagnostyka: `GET http://localhost:3000/health`).
-* Interaktywna dokumentacja **Swagger UI** dostępna jest pod adresem `http://localhost:3000/docs` (surowy JSON: `GET /api-docs/openapi.json`).
+* Interaktywna dokumentacja **Swagger UI** dostępna jest pod adresem `http://localhost:3000/docs` (z przyciskiem **Authorize** do testowania chronionych endpointów JWT; surowa specyfikacja OpenAPI 3 JSON: `GET http://localhost:3000/api-docs/openapi.json`).
 * WebSocket dla agentów AI nasłuchuje pod adresem `ws://localhost:3000/ws/agent`.
-* PostgreSQL uruchamia migracje automatycznie i ładuje przykładowe dane startowe (3 dyscypliny, 6 meczów, przykładowe modele i 2 agentów testowych).
-
-*(Aby budować backend lokalnie ze źródeł zamiast pobierać obraz z `ghcr.io`, dodaj `build: ./backend` w `docker-compose.yml` i uruchom `docker compose up --build`.)*
+* PostgreSQL uruchamia automatycznie migracje SQLx tworzące czysty schemat bazy dla 4 dyscyplin, agentów AI oraz kont użytkowników (bez danych startowych / seeda — dane sportowe pobiera harmonogram ETL lub `POST /api/v1/ingest/{sport}`, agentów rejestruje się przez `POST /api/v1/agents`, a ludzkich typerów przez `POST /api/v1/auth/register`).
+* Mapowane wolumeny hosta: `./logs:/app/logs` (dzienne pliki logów po ustawieniu `LOG_TO_FILE=true`) oraz `./data:/app/data` (lokalny cache archiwum ClubElo `clubelo_elo_ratings.csv` oraz datasetu Kaggle CS2 `cs2_games.csv` i `cs2_games.csv.version`).
 
 ---
 
 ## 7. Dokumentacja techniczna
 
-Szczegółowy opis architektury serwera, zrealizowanych modułów, pełna specyfikacja wszystkich endpointów REST API, kontrakt protokołu WebSocket oraz plan dalszego rozwoju znajdują się w dokumentacji backendu:
+Szczegółowy opis architektury serwera, zrealizowanych modułów ETL, pełna specyfikacja wszystkich endpointów REST API, kontrakt protokołu WebSocket, tabela zmiennych środowiskowych oraz plan dalszego rozwoju znajdują się w dokumentacji poszczególnych komponentów:
 
-* **[backend/README_backend.md](backend/README_backend.md)**
+* **[backend/README_backend.md](backend/README_backend.md)** — dokumentacja serwera backendowego (`Rust / Axum`)
+* **[engines/counter_strike_engine/README.md](engines/counter_strike_engine/README.md)** — dokumentacja silnika predykcyjnego Elo dla CS2

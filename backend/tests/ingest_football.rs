@@ -302,8 +302,14 @@ fn parses_clubelo_html_and_enforces_day_minus_one() {
     assert!((pre.clubelo_prob_home.unwrap() - 0.449).abs() < 1e-9);
 
     // Gdy bieżący ranking ze strony głównej jest dostępny, odpytujemy tylko kluby w nim obecne;
-    // dla nieobecnych (np. spadkowiczów jak Bordeaux) pomijamy request i przechodzimy do archiwum.
+    // tabele krajowe `<table class="ast">` pokrywają też drużyny spoza Top 50 (np. Sunderland, Real Sociedad),
+    // a nieobecnych spadkowiczów (np. Bordeaux) pomijamy na rzecz archiwum.
     assert!(should_fetch_clubelo_team_page("Arsenal FC", &rankings));
+    assert!(should_fetch_clubelo_team_page("Sunderland AFC", &rankings));
+    assert!(should_fetch_clubelo_team_page(
+        "Real Sociedad de Fútbol",
+        &rankings
+    ));
     assert!(!should_fetch_clubelo_team_page(
         "FC Girondins de Bordeaux",
         &rankings
@@ -312,6 +318,48 @@ fn parses_clubelo_html_and_enforces_day_minus_one() {
         "FC Girondins de Bordeaux",
         &HashMap::new()
     ));
+}
+
+/// `clubelo.com`: parsowanie pełnych tabel krajowych `<table class="ast">` dla klubów spoza Top 50
+/// oraz ochrona przed kolizjami nazw (kluby spoza Europy, rezerwy `-b`, duplikaty `lsapi-*`, ratingi `p`).
+#[test]
+fn parses_clubelo_country_tables_without_name_collisions() {
+    let home_and_fixtures = include_str!("fixtures/clubelo_home_and_fixtures_sample.html");
+    let rankings = parse_clubelo_home_rankings(home_and_fixtures).unwrap();
+
+    // Kluby spoza Top 50 z bocznych tabel krajowych Top 5 (ENG, ESP).
+    assert_eq!(rankings.get("Sunderland AFC"), Some(&(1722.0, Some(87))));
+    assert_eq!(rankings.get("Coventry City FC"), Some(&(1705.0, Some(113))));
+    assert_eq!(
+        rankings.get("Real Sociedad de Fútbol"),
+        Some(&(1771.0, Some(59)))
+    );
+
+    // Kolizje spoza Top 5 (Ekwador `BarcelonaEC`, Chile `everton_11`) nie nadpisują klubów z Europy.
+    assert_eq!(rankings.get("FC Barcelona"), Some(&(2040.0, Some(1))));
+    assert_eq!(rankings.get("Everton FC"), Some(&(1735.0, Some(29))));
+
+    // Rezerwy (`real-valladolid-b`) i duplikaty `lsapi-*` nie nadpisują pierwszych drużyn.
+    assert_eq!(
+        rankings.get("Real Valladolid CF"),
+        Some(&(1573.0, Some(430)))
+    );
+    assert_eq!(rankings.get("FC Crotone"), Some(&(1453.0, None)));
+
+    // Tymczasowe ratingi z sufiksem `p` (provisional) są pomijane.
+    assert!(!rankings.contains_key("Provisional FC"));
+
+    // Strona bez `eloData`, ale z tabelą `<table class="ast">`, nadal zwraca poprawne ratingi.
+    let tables_only = r#"<table class="ast"><tr><td class="l"><a href="/FRA"></a><small> 54 </small><a href="/Marseille"><span class="NonAst">MAR</span><span class="Ast">Marseille</span></a></td><td class="r">1775</td></tr></table>"#;
+    let from_tables_only = parse_clubelo_home_rankings(tables_only).unwrap();
+    assert_eq!(
+        from_tables_only.get("Olympique de Marseille"),
+        Some(&(1775.0, Some(54)))
+    );
+
+    // Pusta/błędna odpowiedź bez `eloData` i bez tabel `<table class="ast">` oraz niedomknięte `eloData` zwracają błąd.
+    assert!(parse_clubelo_home_rankings("<html><body>Error</body></html>").is_err());
+    assert!(parse_clubelo_home_rankings("<script>const eloData = [['bad'</script>").is_err());
 }
 
 /// Normalizacja nazw drużyn i lig Top 5 oraz konfiguracja `FootballIngestSource`.

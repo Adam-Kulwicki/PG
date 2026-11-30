@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@theme {
+  /* Cztery kolory bazowe dostarczonej palety */
+  --color-canvas: #222831;
+  --color-surface: #393E46;
+  --color-muted: #948979;
+  --color-accent: #DFD0B8;
+
+  /* Rozszerzenia tonalne wyprowadzone z palety dla głębi i czytelności WCAG AA/AAA */
+  --color-canvas-deep: #1A1F26;
+  --color-surface-hover: #444A54;
+  --color-surface-elevated: #2D333C;
+  --color-text-secondary: #B8AA96;
+
+  /* Stonowane akcenty semantyczne (statusy kuponów, P&L, kontuzje, LIVE) */
+  --color-positive: #7FB086;
+  --color-negative: #C96A63;
+  --color-warning: #D9A85B;
+
+  /* Typografia */
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-accent);
+    font-family: var(--font-sans);
+    min-height: 100%;
+  }
+
+  /* Jednolity, nienachalny scrollbar dopasowany do ciemnej palety */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--color-canvas-deep);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 137, 121, 0.38);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(223, 208, 184, 0.55);
+  }
+}
+
+.font-numeric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-border {
+  border: 1px solid rgba(148, 137, 121, 0.24);
+}
+
+.panel-border-strong {
+  border: 1px solid rgba(223, 208, 184, 0.45);
+}
+
+.glass-header {
+  background: rgba(34, 40, 49, 0.92);
+  backdrop-filter: blur(12px);
+}

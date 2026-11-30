@@ -238,7 +238,7 @@ pub struct MergedMatchUpdate {
 }
 
 /// Wybiera dokładniejszy czas rozpoczęcia meczu: godzina różna od `00:00:00` UTC wygrywa
-/// z samą datą (np. `datetime` z BALLDONTLIE nad `GAME_DATE` ze `stats.nba.com`).
+/// z samą datą (np. `gameDateTimeUTC` z `cdn.nba.com` nad `GAME_DATE` ze `stats.nba.com`).
 pub fn choose_match_date(existing: DateTime<Utc>, incoming: DateTime<Utc>) -> DateTime<Utc> {
     if existing.time() != NaiveTime::MIN && incoming.time() == NaiveTime::MIN {
         existing
@@ -341,7 +341,7 @@ fn merge_cs2_rosters(
     }
 }
 
-/// Scala szczegóły meczu z wielu źródeł (np. BALLDONTLIE + `stats.nba.com`,
+/// Scala szczegóły meczu z wielu źródeł (np. `cdn.nba.com` + `stats.nba.com`,
 /// Football-Data.org + `football-data.co.uk` + ClubElo albo PandaScore + Kaggle CSV)
 /// niezależnie od kolejności ich uruchomienia.
 pub fn merge_match_details(existing: MatchDetails, incoming: MatchDetails) -> MatchDetails {
@@ -379,6 +379,8 @@ pub fn merge_match_details(existing: MatchDetails, incoming: MatchDetails) -> Ma
             MatchDetails::Basketball {
                 quarters: old_quarters,
                 overtime: old_overtime,
+                game_date: old_game_date,
+                is_neutral_site: old_is_neutral_site,
                 season_type: old_season_type,
                 home_stats: old_home_stats,
                 away_stats: old_away_stats,
@@ -386,6 +388,8 @@ pub fn merge_match_details(existing: MatchDetails, incoming: MatchDetails) -> Ma
             MatchDetails::Basketball {
                 quarters: new_quarters,
                 overtime: new_overtime,
+                game_date: new_game_date,
+                is_neutral_site: new_is_neutral_site,
                 season_type: new_season_type,
                 home_stats: new_home_stats,
                 away_stats: new_away_stats,
@@ -397,6 +401,13 @@ pub fn merge_match_details(existing: MatchDetails, incoming: MatchDetails) -> Ma
                 new_quarters
             },
             overtime: old_overtime || new_overtime,
+            game_date: new_game_date
+                .filter(|d| !d.trim().is_empty())
+                .or(old_game_date),
+            is_neutral_site: match (old_is_neutral_site, new_is_neutral_site) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (old, new) => new.or(old),
+            },
             season_type: new_season_type.or(old_season_type),
             home_stats: new_home_stats.or(old_home_stats),
             away_stats: new_away_stats.or(old_away_stats),
@@ -482,12 +493,16 @@ fn flip_details_sides(details: MatchDetails) -> MatchDetails {
         MatchDetails::Basketball {
             quarters,
             overtime,
+            game_date,
+            is_neutral_site,
             season_type,
             home_stats,
             away_stats,
         } => MatchDetails::Basketball {
             quarters: quarters.into_iter().map(|(h, a)| (a, h)).collect(),
             overtime,
+            game_date,
+            is_neutral_site,
             season_type,
             home_stats: away_stats,
             away_stats: home_stats,
@@ -660,11 +675,25 @@ pub fn merge_existing_match(
     };
 
     // Football-Data.org ma oficjalną godzinę `utcDate`; źródło CSV nie powinno jej nadpisywać.
-    let match_date = if incoming.sport == "FOOTBALL"
+    // Analogicznie `stats.nba.com/stats/teamgamelogs` podaje wyłącznie północ z daty USA –
+    // nie może cofnąć późniejszego timestampu UTC z `cdn.nba.com` (w tym meczów o 00:00:00Z = 19:00 EST).
+    let incoming_is_nba_date_only = incoming.sport == "BASKETBALL"
+        && incoming.match_date.time() == NaiveTime::MIN
+        && matches!(
+            &incoming.details,
+            MatchDetails::Basketball {
+                home_stats: Some(_),
+                ..
+            }
+        );
+    let keep_existing_football_date = incoming.sport == "FOOTBALL"
         && existing.external_ids.0.get("football_data").is_some()
         && incoming.external_ids.get("football_data").is_none()
-        && existing.match_date.time() != NaiveTime::MIN
-    {
+        && existing.match_date.time() != NaiveTime::MIN;
+    let keep_existing_nba_date = incoming_is_nba_date_only
+        && existing.match_date > incoming.match_date
+        && (existing.match_date - incoming.match_date) <= ChronoDuration::hours(30);
+    let match_date = if keep_existing_football_date || keep_existing_nba_date {
         existing.match_date
     } else {
         choose_match_date(existing.match_date, incoming.match_date)
@@ -709,7 +738,7 @@ fn external_id_probes(external_ids: &Value) -> Vec<Value> {
 ///
 /// Rozgrywki i uczestnicy są tworzeni w razie potrzeby. Przed wstawieniem nowego meczu
 /// funkcja szuka istniejącego rekordu po `external_ids`, a następnie po drużynach i oknie ±36h,
-/// scalając dane z różnych źródeł (np. `stats.nba.com` i BALLDONTLIE) bez duplikatów.
+/// scalając dane z różnych źródeł (np. `stats.nba.com` i `cdn.nba.com`) bez duplikatów.
 pub async fn store_matches(db: &PgPool, items: &[IngestedMatch]) -> AppResult<usize> {
     if items.is_empty() {
         return Ok(0);

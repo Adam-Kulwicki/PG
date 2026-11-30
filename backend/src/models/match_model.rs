@@ -242,11 +242,17 @@ pub enum MatchDetails {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pre_match_elo: Option<Box<FootballPreMatchElo>>,
     },
-    /// Koszykówka: punkty w kwartach (gospodarz, gość), dogrywka oraz opcjonalne statystyki NBA.
+    /// Koszykówka: punkty w kwartach (gospodarz, gość), dogrywka, data ligowa, teren neutralny oraz opcjonalne statystyki NBA.
     Basketball {
         #[schema(value_type = Vec<[i32; 2]>)]
         quarters: Vec<(i32, i32)>,
         overtime: bool,
+        /// Kalendarzowa data meczu w formacie `"YYYY-MM-DD"` (czas ligi/USA — pod `DAYS_REST` i `IS_B2B`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        game_date: Option<String>,
+        /// Czy mecz rozgrywany jest na terenie neutralnym (np. Paris Games, NBA Cup, Bubble).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is_neutral_site: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         season_type: Option<String>,
         /// Box ogranicza rozmiar wariantu enuma `MatchDetails` dla pozostałych dyscyplin.
@@ -331,6 +337,9 @@ pub struct MatchWithDetailsDto {
     /// Dyscyplina: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"` lub `"CS2"`.
     #[schema(example = "FOOTBALL")]
     pub sport: String,
+    /// Unikalny kod rozgrywek (`competitions.external_code`), np. `"PL"`, `"NBA"`, `"EUROLEAGUE"`, `"ATP"`.
+    #[schema(example = "PL")]
+    pub competition_code: String,
     #[schema(example = "Premier League")]
     pub competition_name: String,
     #[schema(example = "2026-2027")]
@@ -343,10 +352,16 @@ pub struct MatchWithDetailsDto {
     pub home_participant_id: i32,
     #[schema(example = "Chelsea FC")]
     pub home_name: String,
+    /// Krótki kod gospodarza (`participants.short_code`), np. `"LAL"`, `"CHE"` (`null`, jeśli brak).
+    #[schema(example = "CHE")]
+    pub home_short_code: Option<String>,
     #[schema(example = 1)]
     pub away_participant_id: i32,
     #[schema(example = "Arsenal FC")]
     pub away_name: String,
+    /// Krótki kod gościa (`participants.short_code`), np. `"BOS"`, `"ARS"` (`null`, jeśli brak).
+    #[schema(example = "ARS")]
+    pub away_short_code: Option<String>,
     /// Wynik gospodarza (bramki / punkty / wygrane sety / wygrane mapy); `null` przed zakończeniem.
     pub home_score: Option<i32>,
     /// Wynik gościa (bramki / punkty / wygrane sety / wygrane mapy); `null` przed zakończeniem.

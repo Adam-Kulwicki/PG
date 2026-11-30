@@ -130,26 +130,45 @@ impl FootballIngestSource {
     }
 }
 
-/// Źródło danych NBA wybierane zmienną `INGEST_NBA_SOURCE`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NbaIngestSource {
-    /// Historia i rozegrane mecze ze `stats.nba.com`, terminarz/kwarty (i fallback) z BALLDONTLIE.
-    #[default]
-    Auto,
-    /// Wyłącznie `stats.nba.com/stats/teamgamelogs`.
-    NbaStats,
-    /// Wyłącznie `api.balldontlie.io` (tryb awaryjny).
-    Balldontlie,
+/// Parsuje rok startowy sezonu ze zmiennej środowiskowej (`2018`, `2018-19`, `2018/19`, `2018-2019`).
+pub fn parse_start_year(raw: &str) -> Option<i32> {
+    let cleaned = raw.trim().replace('/', "-");
+    let (start_part, end_part) = match cleaned.split_once('-') {
+        Some((s, e)) => (s.trim(), Some(e.trim())),
+        None => (cleaned.as_str(), None),
+    };
+    if start_part.len() != 4 {
+        return None;
+    }
+    let year = start_part.parse::<i32>().ok()?;
+    if !(1900..=2100).contains(&year) {
+        return None;
+    }
+    if let Some(end) = end_part {
+        if !matches!(end.len(), 2 | 4) || end.parse::<u32>().is_err() {
+            return None;
+        }
+    }
+    Some(year)
 }
 
-impl NbaIngestSource {
-    /// Rozpoznaje tryb pracy importu NBA; nieznana wartość zwraca domyślny tryb `Auto`.
-    pub fn parse(raw: &str) -> Self {
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "nba_stats" | "nba-stats" | "nbastats" => Self::NbaStats,
-            "balldontlie" => Self::Balldontlie,
-            _ => Self::Auto,
+/// Wyznacza listę lat/sezonów historycznych do pobrania:
+/// * `Some(start)` dla `start < current` → `start..current`,
+/// * `Some(start)` dla `start >= current` → pusta lista (bieżący sezon obsługiwany osobno),
+/// * `None` → dwa ostatnie zakończone lata/sezony (`[current - 2, current - 1]`).
+pub fn resolve_history_years(start_year: Option<i32>, current: i32) -> Vec<i32> {
+    match start_year {
+        Some(start) if start < current => (start..current).collect(),
+        Some(start) if start > current => {
+            tracing::warn!(
+                start_year = start,
+                current,
+                "Rok startowy historii przekracza bieżący sezon – pobieram wyłącznie bieżący sezon"
+            );
+            Vec::new()
         }
+        Some(_) => Vec::new(),
+        None => vec![current - 2, current - 1],
     }
 }
 
@@ -164,8 +183,6 @@ pub struct Config {
     pub port: u16,
     /// Klucz do Football-Data.org (opcjonalny – bez niego bieżący sezon piłki obsługuje `football-data.co.uk`).
     pub football_data_api_key: Option<String>,
-    /// Klucz do BALLDONTLIE (opcjonalny – służy do terminarza, kwart, dokładnego `datetime` UTC i fallbacku historii).
-    pub balldontlie_api_key: Option<String>,
     /// Klucz Bearer do PandaScore Free (`/csgo/*` dla CS2; opcjonalny).
     pub pandascore_api_key: Option<String>,
     /// Token dostępu Kaggle (`KAGGLE_API_TOKEN`, np. `KGAT_...`; opcjonalny).
@@ -174,29 +191,33 @@ pub struct Config {
     pub ingest_enabled: bool,
     /// Co ile minut powtarzać import bieżących danych (`INGEST_INTERVAL_MINUTES`, domyślnie 60).
     pub ingest_interval_minutes: u64,
-    /// Sezony historyczne piłki nożnej, np. `2023-24,2024-25`, `2023-2024` lub `2023`
-    /// (`INGEST_FOOTBALL_SEASONS`; puste = dwa ostatnie zakończone sezony).
-    pub ingest_football_seasons: Vec<String>,
+    /// Rok startowy historii piłki nożnej, np. `2022` lub `2022-23`
+    /// (`INGEST_FOOTBALL_START_SEASON`; brak = dwa ostatnie zakończone sezony).
+    pub ingest_football_start_season: Option<i32>,
     /// Strategia wyboru źródła meczów piłki nożnej (`INGEST_FOOTBALL_SOURCE`, domyślnie `auto`).
     pub ingest_football_source: FootballIngestSource,
     /// Czy wzbogacać mecze piłkarskie o przedmeczowe ratingi ClubElo (`INGEST_FOOTBALL_CLUBELO_ENABLED`, domyślnie `true`).
     pub ingest_football_clubelo_enabled: bool,
     /// Kody lig piłkarskich do importu, np. `PL,PD,BL1,SA,FL1` (`INGEST_FOOTBALL_LEAGUES`, domyślnie `PL`).
     pub ingest_football_leagues: Vec<String>,
-    /// Sezony historyczne NBA podane rokiem startu, np. `2023,2024` (`INGEST_NBA_SEASONS`).
-    pub ingest_nba_seasons: Vec<i32>,
-    /// Strategia wyboru źródła danych NBA (`INGEST_NBA_SOURCE`, domyślnie `auto`).
-    pub ingest_nba_source: NbaIngestSource,
-    /// Opcjonalne proxy HTTP/HTTPS wyłącznie dla `stats.nba.com` (`NBA_API_PROXY`, np. dla serwerów chmurowych).
+    /// Rok startowy historii NBA, np. `2018` lub `2018-19`
+    /// (`INGEST_NBA_START_SEASON`; brak = dwa ostatnie zakończone sezony).
+    pub ingest_nba_start_season: Option<i32>,
+    /// Czy synchronizować bieżący raport kontuzji NBA z ESPN (`INGEST_NBA_INJURIES_ENABLED`, domyślnie `true`).
+    pub ingest_nba_injuries_enabled: bool,
+    /// Opcjonalne proxy HTTP/HTTPS wyłącznie dla `stats.nba.com` i `cdn.nba.com` (`NBA_API_PROXY`).
     pub nba_api_proxy: Option<String>,
     /// Limit czasu pojedynczego zapytania do `stats.nba.com` w sekundach (`NBA_STATS_TIMEOUT_SECS`, domyślnie `90`).
     pub nba_stats_timeout_secs: u64,
     /// Pauza między kolejnymi zapytaniami do `stats.nba.com` w ms (`NBA_STATS_DELAY_MS`, domyślnie `1500`).
     pub nba_stats_delay_ms: u64,
-    /// Lata historyczne tenisa z archiwum Sackmanna, np. `2023,2024` (`INGEST_TENNIS_YEARS`).
-    pub ingest_tennis_years: Vec<i32>,
+    /// Rok startowy historii tenisa z archiwum Sackmanna, np. `2022`
+    /// (`INGEST_TENNIS_START_YEAR`; brak = dwa ostatnie zakończone lata).
+    pub ingest_tennis_start_year: Option<i32>,
     /// Toury tenisowe do importu: `ATP`, `WTA` (`INGEST_TENNIS_TOURS`, domyślnie `ATP`).
     pub ingest_tennis_tours: Vec<String>,
+    /// Opcjonalny rok startowy filtrowania meczów CS2 z Kaggle CSV (`INGEST_CS2_START_YEAR`; brak = cały zbiór).
+    pub ingest_cs2_start_year: Option<i32>,
     /// Identyfikator ligi Euroligi w TheSportsDB (`THESPORTSDB_EUROLEAGUE_ID`);
     /// bez niego Euroliga jest pomijana.
     pub thesportsdb_euroleague_id: Option<String>,
@@ -229,6 +250,38 @@ fn env_non_empty(name: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// Wczytuje rok startowy historii ze zmiennej `new_var` (np. `2018` lub `2018-19`).
+/// Jeśli `new_var` jest pusta, a w środowisku istnieje przestarzała zmienna listowa `legacy_var`,
+/// wyznacza najmniejszy poprawny rok z listy i loguje ostrzeżenie.
+fn env_start_year(new_var: &str, legacy_var: Option<&str>) -> Option<i32> {
+    if let Some(raw) = env_non_empty(new_var) {
+        let parsed = parse_start_year(&raw);
+        if parsed.is_none() {
+            tracing::warn!(
+                var = new_var,
+                value = %raw,
+                "Niepoprawny format roku startowego – używam wartości domyślnej (2 ostatnie sezony)"
+            );
+        }
+        return parsed;
+    }
+
+    if let Some(old_var) = legacy_var {
+        if let Some(raw_legacy) = env_non_empty(old_var) {
+            let min_year = raw_legacy.split(',').filter_map(parse_start_year).min();
+            tracing::warn!(
+                old_var,
+                new_var,
+                resolved_start_year = ?min_year,
+                "Zmienna jest przestarzała – zastąp ją nową zmienną roku startowego"
+            );
+            return min_year;
+        }
+    }
+
+    None
+}
+
 impl Config {
     /// Wczytuje konfigurację ze zmiennych środowiskowych.
     /// Panikuje z czytelnym komunikatem, jeśli brakuje `DATABASE_URL` lub `PORT` jest niepoprawny.
@@ -247,7 +300,6 @@ impl Config {
 
         // Klucze API są opcjonalne – puste zmienne z `.env` nie udają aktywnego klucza
         let football_data_api_key = env_non_empty("FOOTBALL_DATA_API_KEY");
-        let balldontlie_api_key = env_non_empty("BALLDONTLIE_API_KEY");
         let pandascore_api_key = env_non_empty("PANDASCORE_API_KEY");
         let kaggle_api_token = env_non_empty("KAGGLE_API_TOKEN");
 
@@ -288,19 +340,9 @@ impl Config {
             ingest_football_leagues.push("PL".to_string());
         }
 
-        let ingest_nba_source = match env_non_empty("INGEST_NBA_SOURCE") {
-            Some(raw) => {
-                let parsed = NbaIngestSource::parse(&raw);
-                if parsed == NbaIngestSource::Auto && !raw.trim().eq_ignore_ascii_case("auto") {
-                    tracing::warn!(
-                        value = %raw,
-                        "Nieznana wartość INGEST_NBA_SOURCE – używam trybu auto"
-                    );
-                }
-                parsed
-            }
-            None => NbaIngestSource::Auto,
-        };
+        let ingest_nba_injuries_enabled = env::var("INGEST_NBA_INJURIES_ENABLED")
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no"))
+            .unwrap_or(true);
 
         let nba_api_proxy = env_non_empty("NBA_API_PROXY");
         let nba_stats_timeout_secs = env::var("NBA_STATS_TIMEOUT_SECS")
@@ -319,6 +361,16 @@ impl Config {
         if ingest_tennis_tours.is_empty() {
             ingest_tennis_tours.push("ATP".to_string());
         }
+
+        let ingest_football_start_season = env_start_year(
+            "INGEST_FOOTBALL_START_SEASON",
+            Some("INGEST_FOOTBALL_SEASONS"),
+        );
+        let ingest_nba_start_season =
+            env_start_year("INGEST_NBA_START_SEASON", Some("INGEST_NBA_SEASONS"));
+        let ingest_tennis_start_year =
+            env_start_year("INGEST_TENNIS_START_YEAR", Some("INGEST_TENNIS_YEARS"));
+        let ingest_cs2_start_year = env_start_year("INGEST_CS2_START_YEAR", None);
 
         let bookmaker_margin = match env_non_empty("BOOKMAKER_MARGIN") {
             Some(raw) => match raw.parse::<Decimal>() {
@@ -384,17 +436,18 @@ impl Config {
         Self {
             ingest_enabled,
             ingest_interval_minutes,
-            ingest_football_seasons: env_list("INGEST_FOOTBALL_SEASONS"),
+            ingest_football_start_season,
             ingest_football_source,
             ingest_football_clubelo_enabled,
             ingest_football_leagues,
-            ingest_nba_seasons: env_list("INGEST_NBA_SEASONS"),
-            ingest_nba_source,
+            ingest_nba_start_season,
+            ingest_nba_injuries_enabled,
             nba_api_proxy,
             nba_stats_timeout_secs,
             nba_stats_delay_ms,
-            ingest_tennis_years: env_list("INGEST_TENNIS_YEARS"),
+            ingest_tennis_start_year,
             ingest_tennis_tours,
+            ingest_cs2_start_year,
             thesportsdb_euroleague_id: env_non_empty("THESPORTSDB_EUROLEAGUE_ID"),
             bookmaker_margin,
             jwt_secret,
@@ -404,7 +457,6 @@ impl Config {
             host,
             port,
             football_data_api_key,
-            balldontlie_api_key,
             pandascore_api_key,
             kaggle_api_token,
         }

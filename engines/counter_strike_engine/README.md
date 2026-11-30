@@ -27,7 +27,7 @@ Silnik predykcyjny meczów Counter-Strike 2 oparty na systemie rankingowym Elo. 
 | `report.py` | Porównywanie wariantów modelu, obliczanie metryk i eksport raportu CSV. |
 | `optimize.py` | Przeszukiwanie konfiguracji modelu, ocena walidacyjna i testowa, zapis wyników oraz najlepszych hiperparametrów. |
 | `train.py` | Trening Elo z wybranymi parametrami i zapis pełnego stanu do JSON. |
-| `predict.py` | Pobieranie terminarza, obliczanie prawdopodobieństw i kursów bez marży oraz opcjonalny eksport. |
+| `predict.py` | Pobieranie terminarza, obliczanie prawdopodobieństw i kursów bez marży, lokalny eksport oraz opcjonalna publikacja prawdopodobieństw w PG. |
 | `test_optimize.py` | Automatyczne testy jednostkowe, integracyjne i regresyjne modelu, metryk oraz procesu optymalizacji. |
 | `test_live.py` | Testy zapisu i odczytu stanu, granic czasowych treningu, prognoz oraz kursów i eksportu. |
 
@@ -185,7 +185,19 @@ python3 -m counter_strike_engine.predict \
 
 `predict` weryfikuje mecze kontrolne przez [REST API backendu PG](../../backend/README_backend.md#get-apiv1matchesid). Jeśli dane kontrolne różnią się od zapisanych w stanie, ponów eksport i trening z bazą używaną przez `predict`. Terminarz jest pobierany przez [`GET /api/v1/matches`](../../backend/README_backend.md#get-apiv1matches) z filtrami `sport=CS2`, `status=SCHEDULED`, `date_from` oraz paginacją `limit` i `offset`. Do prognoz trafiają mecze z dwiema ustalonymi drużynami, rozpoczynające się po chwili wygenerowania prognozy.
 
-W tabeli `*` oznacza drużynę bez historii, dla której model używa ratingu początkowego. Dla każdej strony kurs dziesiętny bez marży wynosi `1/p`. Pominięcie `--output` wyświetla samą tabelę. Zmień rozszerzenie na `.json` lub podaj `--format json`, aby zapisać JSON. Plik zawiera ID i nazwy drużyn, czas rozpoczęcia meczu, moment prognozy, prawdopodobieństwa i kursy. Polecenia pobierają dane z PG przez GET i zapisują wyniki lokalnie.
+W tabeli `*` oznacza drużynę bez historii, dla której model używa ratingu początkowego. Dla każdej strony kurs dziesiętny bez marży wynosi `1/p`. Zmień rozszerzenie na `.json` lub podaj `--format json`, aby zapisać JSON. Plik zawiera ID i nazwy drużyn, czas rozpoczęcia meczu, moment prognozy, prawdopodobieństwa i kursy. Domyślne uruchomienie `predict` wyświetla tabelę i zapisuje prognozy lokalnie, jeśli podano `--output`.
+
+### Wysłanie prawdopodobieństw do PG
+
+Dodaj `--publish`, aby zapisać prognozy w tej samej instancji PG, z której pobrano terminarz.
+
+```bash
+python3 -m counter_strike_engine.predict \
+    --api-url http://malinka.adamkulwicki.pl:53000 \
+    --publish
+```
+
+Silnik wykonuje [`POST /api/v1/predictions`](../../backend/README_backend.md#post-apiv1predictions) dla każdego meczu przed startem. Wysyła `match_id`, nazwę `Elo_CS2`, wersję `1.0` oraz liczby od 0 do 1 w polach `prob_home`, `prob_away` i `prob_draw` (0 dla CS2). Pola odpowiadają kolejno drużynie gospodarzy, gościom i remisowi. PG sam wylicza kursy `MARKET_AVG` z marżą. Ponowna publikacja aktualizuje predykcję tego samego modelu dla danego meczu.
 
 ## Testy automatyczne
 
@@ -205,7 +217,7 @@ Moduł `test_optimize.py` zawiera 9 metod testowych wykorzystujących bibliotek�
 
 ### Uruchamianie testów
 
-Moduł `test_live.py` uzupełnia testy o chronologię treningu, zgodność z replay, zapis i odczyt stanu Elo, prognozy dla nowych drużyn, obliczanie kursów, eksport i kontrolę ID meczów.
+Moduł `test_live.py` uzupełnia testy o chronologię treningu, zgodność z replay, zapis i odczyt stanu Elo, prognozy dla nowych drużyn, obliczanie kursów, eksport, kontrolę ID meczów oraz publikację prawdopodobieństw.
 
 Z katalogu `engines/`:
 
@@ -312,7 +324,7 @@ Reguła `data/` w repozytoryjnym `.gitignore` obejmuje historię, hiperparametry
 
 Celem projektu jest stworzenie silnika predykcyjnego CS2 generującego wiarygodne i dobrze skalibrowane prawdopodobieństwa wyników profesjonalnych meczów, konkurencyjnego względem prognoz rynku bukmacherskiego oraz zintegrowanego z backendem PG.
 
-Model powinien nie tylko wskazywać prawdopodobnego zwycięzcę, ale przede wszystkim prawidłowo szacować prawdopodobieństwo wygranej. Docelowo jego stan będzie automatycznie aktualizowany na podstawie nowych wyników, a prognozy nadchodzących spotkań będą przekazywane do backendu.
+Model powinien przede wszystkim prawidłowo szacować prawdopodobieństwo wygranej. Docelowo nowe wyniki będą automatycznie aktualizowały stan i uruchamiały publikację prognoz.
 
 ### Docelowe metryki
 
@@ -355,7 +367,7 @@ Kursy mają początkowo służyć jako niezależny punkt odniesienia, nie jako c
 | 8 | Rozszerzenie danych i cech wejściowych | Planowane |
 | 9 | Rozszerzone modele predykcyjne | Planowane |
 | 10 | Zapis stanu modelu i predykcje przyszłych spotkań | Zaimplementowane lokalnie |
-| 11 | Agent produkcyjny i integracja z backendem | Planowane |
+| 11 | Automatyczne aktualizacje i agent produkcyjny | Planowane |
 
 ### Rozszerzenie modelu
 
@@ -373,4 +385,4 @@ Należy zachować tylko rozszerzenia, których wpływ na jakość predykcji zost
 
 Obecny tryb badawczy (CSV, replay, report, optimize) zostanie zachowany do eksperymentów. W przyszłości silnik produkcyjny będzie pobierał dane bezpośrednio z API backendu, bez konieczności ręcznego eksportu CSV przy każdej predykcji.
 
-Lokalne polecenia realizują pobranie historii, zapis i odczyt stanu oraz obliczanie prognoz. Kolejne prace obejmą aktualizowanie stanu w miarę napływu wyników, obsługę korekt i duplikatów oraz integrację z backendem według kontraktu agentów. Aktualizacja ratingów i obliczanie prognoz korzystają już ze wspólnej implementacji z backtestem.
+Lokalne polecenia realizują pobranie historii, zapis i odczyt stanu, obliczanie prognoz oraz publikację przez REST. Kolejne prace obejmą aktualizowanie stanu w miarę napływu wyników, obsługę korekt i duplikatów oraz integrację według kontraktu agentów. Aktualizacja ratingów i obliczanie prognoz korzystają już ze wspólnej implementacji z backtestem.

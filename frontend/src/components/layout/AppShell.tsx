@@ -68,7 +68,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <img
                 src="/bankrut-logo.png"
                 alt="Logo BANKRUT"
-                className="logo-glow h-11 w-11 shrink-0 object-contain transition duration-200 group-hover:scale-105"
+                className="h-11 w-11 shrink-0 object-contain transition-transform duration-200 group-hover:scale-105"
               />
               <div className="hidden sm:block">
                 <span className="brand-wordmark block font-display text-lg font-bold tracking-wider">

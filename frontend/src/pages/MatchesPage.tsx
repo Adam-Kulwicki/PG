@@ -240,7 +240,7 @@ export function MatchesPage() {
       {/* Klasyczny 3-kolumnowy układ bukmacherski: Lewy Sidebar | Tablica Kursów | Prawy Kupon */}
       <div className="flex items-start gap-5">
         {/* KOLUMNA 1: Lewy pasek dyscyplin i popularnych lig (desktop xl+) */}
-        <aside className="hidden w-[244px] shrink-0 xl:sticky xl:top-22 xl:block">
+        <aside className="sidebar-scroll hidden w-[254px] shrink-0 pb-4 xl:sticky xl:top-[5.25rem] xl:block xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1.5">
           <SportsbookSidebar {...sidebarProps} />
         </aside>
 
@@ -303,7 +303,7 @@ export function MatchesPage() {
           </section>
 
           {/* Pasek statusów (Oferta / Na żywo / Wyniki / Wszystkie) + wyszukiwarka */}
-          <div className="panel-border flex flex-col gap-3 rounded-2xl bg-surface/92 p-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="panel-border flex flex-col gap-3 rounded-2xl bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap gap-1 rounded-xl border border-brand-grape/55 bg-canvas-deep p-1">
               {STATUS_TABS.map((tab) => {
                 const isActive = status === tab.code;
@@ -396,7 +396,7 @@ export function MatchesPage() {
         </div>
 
         {/* KOLUMNA 3: Prawy przyklejony Kupon / Moje zakłady (desktop lg+) */}
-        <aside className="hidden w-[328px] shrink-0 lg:sticky lg:top-22 lg:block xl:w-[344px]">
+        <aside className="sidebar-scroll hidden w-[332px] shrink-0 pb-4 lg:sticky lg:top-[5.25rem] lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 xl:w-[348px]">
           <BetSlipPanel />
         </aside>
       </div>
@@ -404,7 +404,7 @@ export function MatchesPage() {
       {/* Mobilny drawer lewego paska filtrów (< xl) */}
       {isMobileFiltersOpen && (
         <div className="fixed inset-0 z-50 flex bg-canvas-deep/80 backdrop-blur-sm xl:hidden">
-          <div className="h-full w-full max-w-xs overflow-y-auto bg-canvas p-4 shadow-2xl">
+          <div className="sidebar-scroll h-full w-full max-w-xs overflow-y-auto overscroll-contain bg-canvas p-4 pb-8 shadow-2xl">
             <div className="mb-3 flex items-center justify-between border-b border-brand-grape/60 pb-2.5">
               <span className="font-display text-sm font-bold text-accent">
                 Dyscypliny i filtry

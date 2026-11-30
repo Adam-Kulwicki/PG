@@ -75,7 +75,7 @@ export function SportsbookSidebar({
   return (
     <div className="space-y-3">
       {/* Sekcja 1: Popularne rozgrywki */}
-      <div className="panel-border overflow-hidden rounded-2xl bg-surface/92 shadow-md shadow-canvas-deep/40">
+      <div className="panel-border overflow-hidden rounded-2xl bg-surface shadow-sm shadow-canvas-deep/35">
         <div className="flex items-center justify-between border-b border-brand-grape/60 bg-canvas-deep/80 px-3.5 py-2.5">
           <span className="flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-brand-gold uppercase">
             <Flame className="h-3.5 w-3.5 text-brand-orange" />
@@ -131,7 +131,7 @@ export function SportsbookSidebar({
       </div>
 
       {/* Sekcja 2: Drzewo dyscyplin (A–Z) */}
-      <div className="panel-border overflow-hidden rounded-2xl bg-surface/92 shadow-md shadow-canvas-deep/40">
+      <div className="panel-border overflow-hidden rounded-2xl bg-surface shadow-sm shadow-canvas-deep/35">
         <div className="border-b border-brand-grape/60 bg-canvas-deep/80 px-3.5 py-2.5">
           <span className="text-[11px] font-bold tracking-wider text-text-secondary uppercase">
             Dyscypliny
@@ -231,7 +231,7 @@ export function SportsbookSidebar({
       </div>
 
       {/* Sekcja 3: Czas i opcje oferty */}
-      <div className="panel-border overflow-hidden rounded-2xl bg-surface/92 shadow-md shadow-canvas-deep/40">
+      <div className="panel-border overflow-hidden rounded-2xl bg-surface shadow-sm shadow-canvas-deep/35">
         <div className="flex items-center gap-1.5 border-b border-brand-grape/60 bg-canvas-deep/80 px-3.5 py-2.5">
           <Calendar className="h-3.5 w-3.5 text-brand-orange" />
           <span className="text-[11px] font-bold tracking-wider text-text-secondary uppercase">

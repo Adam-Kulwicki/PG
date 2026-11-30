@@ -58,7 +58,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`panel-border rounded-2xl bg-surface/92 shadow-lg shadow-canvas-deep/55 ${className}`}
+      className={`panel-border rounded-2xl bg-surface shadow-sm shadow-canvas-deep/40 ${className}`}
     >
       {children}
     </div>

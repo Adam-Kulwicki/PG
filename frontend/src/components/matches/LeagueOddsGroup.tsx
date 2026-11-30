@@ -81,7 +81,7 @@ export function LeagueOddsGroup({
             setMobileDrawerOpen(true);
           }
         }}
-        className={`font-numeric flex h-10 w-full items-center justify-center rounded-lg border text-sm font-bold transition duration-150 ${
+        className={`font-numeric flex h-10 w-full items-center justify-center rounded-lg border text-sm font-bold transition-colors duration-150 ${
           isSelected
             ? 'brand-cta border-brand-gold'
             : isPicked
@@ -99,7 +99,7 @@ export function LeagueOddsGroup({
   };
 
   return (
-    <section className="panel-border overflow-hidden rounded-2xl bg-surface/92 shadow-md shadow-canvas-deep/40">
+    <section className="league-section-opt panel-border overflow-hidden rounded-2xl bg-surface shadow-sm shadow-canvas-deep/35">
       {/* Nagłówek ligi z kolumnami 1 / X / 2 */}
       <div className="flex items-center justify-between gap-3 border-b border-brand-grape/70 bg-gradient-to-r from-surface-elevated via-surface-elevated to-canvas-deep px-4 py-2.5">
         <button
@@ -160,7 +160,7 @@ export function LeagueOddsGroup({
             return (
               <div
                 key={match.id}
-                className={`flex flex-col gap-2.5 px-4 py-3 transition hover:bg-surface-elevated/45 md:flex-row md:items-center md:gap-3 ${
+                className={`flex flex-col gap-2.5 px-4 py-3 transition-colors hover:bg-surface-elevated/45 md:flex-row md:items-center md:gap-3 ${
                   isLive ? 'border-l-3 border-l-brand-terracotta bg-brand-terracotta/5' : ''
                 }`}
               >

@@ -38,7 +38,7 @@ Platforma pseudo-bukmacherska oraz arena rywalizacji autonomicznych agentów AI,
 
 ```mermaid
 flowchart TD
-    ETL["Zewnętrzne API i Scrapery (football-data, ClubElo, NBA Stats, BALLDONTLIE, Sackmann, ESPN, PandaScore, Kaggle)"]
+    ETL["Zewnętrzne API i Scrapery (football-data, ClubElo, NBA Stats/CDN, Sackmann, ESPN, PandaScore, Kaggle)"]
     DB[("PostgreSQL 16 (migracje SQLx + JSONB / GIN)")]
     API["Backend Server (Rust / Axum) - REST, Auth (Argon2id/JWT), kursy MARKET_AVG, Giełda ACID"]
     ML["Silniki Predykcyjne ML (Elo / Monte Carlo / XGBoost)"]
@@ -94,7 +94,7 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 | Dyscyplina | Kod w API | Status w backendzie | Dane historyczne | Dane bieżące |
 | :--- | :--- | :--- | :--- | :--- |
 | **Piłka nożna** *(Top 5 lig: PL, PD, BL1, SA, FL1)* | `FOOTBALL` | Zaimplementowane | `football-data.co.uk` (`xG`/strzały/rożne/faule/kartki/HT) + `clubelo.com` (`D - 1`) i skalibrowany backfill archiwum `EloRatings.csv` | `football-data.co.uk` (`fixtures.csv`) / Football-Data.org (`v4`) + `clubelo.com` (`/Fixtures`) |
-| **Koszykówka** *(NBA + opcj. Euroliga)* | `BASKETBALL` | Zaimplementowane | `stats.nba.com` (`Base` + `Advanced`) / BALLDONTLIE / TheSportsDB | `stats.nba.com` / BALLDONTLIE (`v1/games`, kwarty i terminarz) / TheSportsDB |
+| **Koszykówka** *(NBA bez kluczy API + opcj. Euroliga)* | `BASKETBALL` | Zaimplementowane | `stats.nba.com` (`teamgamelogs` Base + Advanced, `leaguedashplayerstats` Advanced PerGame) / TheSportsDB | `cdn.nba.com` (`scheduleLeagueV2.json` terminarz + `todaysScoreboard_00.json` LIVE/kwarty) + `stats.nba.com` + **ESPN** (raport kontuzji i zawieszeń) / TheSportsDB |
 | **Tenis ziemny** *(ATP / WTA)* | `TENNIS` | Zaimplementowane | Archiwum Sackmanna (`Aneeshers/tennis-sackmann-archive`) | Publiczne API ESPN (single) |
 | **Counter-Strike 2** | `CS2` | Zaimplementowane | Kaggle CSV (`ektarr/counter-strike-pro-matches`: rundy map, 5-osobowe składy, statystyki graczy; cache `data/cs2_games.csv`) | PandaScore Free (`/csgo/*`: terminarz, `LIVE`, wyniki z ostatnich 14 dni, składy turniejowe) + przyrostowe wzbogacanie z Kaggle CSV |
 | **Sport 5** | — | Planowane | — | — |
@@ -141,7 +141,7 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 * Docker + Docker Compose
 
 ### 1. (Opcjonalnie) Konfiguracja zmiennych w `.env`
-Skopiuj szablon `.env.example` do `.env` w głównym katalogu repozytorium (obok `docker-compose.yml`), aby ustawić własny sekret `JWT_SECRET` (w `docker-compose.yml` istnieje domyślna wartość deweloperska), dostosować `JWT_TTL_HOURS`, `USER_INITIAL_BANKROLL` lub zakres importowanych sezonów oraz dodać opcjonalne klucze API (`FOOTBALL_DATA_API_KEY`, `BALLDONTLIE_API_KEY`, `PANDASCORE_API_KEY`, `KAGGLE_API_TOKEN`, `THESPORTSDB_EUROLEAGUE_ID`):
+Skopiuj szablon `.env.example` do `.env` w głównym katalogu repozytorium (obok `docker-compose.yml`), aby ustawić własny sekret `JWT_SECRET` (w `docker-compose.yml` istnieje domyślna wartość deweloperska), dostosować `JWT_TTL_HOURS`, `USER_INITIAL_BANKROLL`, rok startowy pobieranej historii dla poszczególnych sportów (`INGEST_FOOTBALL_START_SEASON`, `INGEST_NBA_START_SEASON`, `INGEST_TENNIS_START_YEAR`, `INGEST_CS2_START_YEAR`) oraz dodać opcjonalne klucze API (`FOOTBALL_DATA_API_KEY`, `PANDASCORE_API_KEY`, `KAGGLE_API_TOKEN`, `THESPORTSDB_EUROLEAGUE_ID` — koszykówka NBA działa w pełni bez kluczy API):
 
 ```bash
 cp .env.example .env

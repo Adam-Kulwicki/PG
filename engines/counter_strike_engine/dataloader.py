@@ -27,17 +27,34 @@ CSV_COLUMNS = (
 )
 
 
-def _fetch_matches(api_url: str) -> Iterator[dict]:
-    """Pobiera zakończone mecze CS2 stronami w kolejności zwracanej przez backend."""
+def _matches_url(api_url: str) -> str:
+    """Sprawdza bazowy adres backendu i zwraca adres listy meczów."""
     parts = urlsplit(api_url)
     if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment:
         raise ValueError("Podaj bazowy adres HTTP lub HTTPS backendu PG")
+    return f"{api_url.rstrip('/')}/api/v1/matches"
 
+
+def fetch_matches(
+    api_url: str,
+    *,
+    status: str = "FINISHED",
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+) -> Iterator[dict]:
+    """Pobiera mecze CS2 stronami według statusu i opcjonalnego przedziału UTC."""
+    endpoint = _matches_url(api_url)
+    filters = {"sport": "CS2", "status": status, "limit": PAGE_SIZE}
+    for name, value in (("date_from", date_from), ("date_to", date_to)):
+        if value is not None:
+            if value.utcoffset() is None:
+                raise ValueError("Granica daty musi zawierać strefę czasową")
+            filters[name] = value.astimezone(timezone.utc).isoformat()
     seen_ids = set()
     offset = 0
     while True:
-        query = urlencode({"sport": "CS2", "status": "FINISHED", "limit": PAGE_SIZE, "offset": offset})
-        url = f"{api_url.rstrip('/')}/api/v1/matches?{query}"
+        query = urlencode(dict(filters, offset=offset))
+        url = f"{endpoint}?{query}"
         with urlopen(url, timeout=30) as response:
             page = json.load(response)
         if not isinstance(page, list):
@@ -57,6 +74,17 @@ def _fetch_matches(api_url: str) -> Iterator[dict]:
         if len(page) < PAGE_SIZE:
             return
         offset += len(page)
+
+
+def fetch_match(api_url: str, match_id: int) -> dict:
+    """Pobiera widok meczu z jego uczestnikami i datą rozpoczęcia."""
+    if type(match_id) is not int or match_id <= 0:
+        raise ValueError("ID meczu w API PG musi być dodatnią liczbą całkowitą")
+    with urlopen(f"{_matches_url(api_url)}/{match_id}", timeout=30) as response:
+        match = json.load(response)
+    if not isinstance(match, dict) or match.get("id") != match_id:
+        raise ValueError(f"Backend PG zwrócił niepoprawny rekord meczu {match_id}")
+    return match
 
 
 def _timestamp(value: str) -> datetime:
@@ -117,7 +145,14 @@ def _history_row(match: dict, result_delay: Optional[timedelta]) -> Optional[tup
         raise ValueError(f"Mecz {match['id']}. {error}") from error
 
 
-def export_history(api_url: str, output: Path, result_delay_hours: Optional[float] = None) -> int:
+def export_history(
+    api_url: str,
+    output: Path,
+    result_delay_hours: Optional[float] = None,
+    *,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+) -> int:
     """Zapisuje historię po pobraniu i sprawdzeniu wszystkich rekordów."""
     result_delay = None
     if result_delay_hours is not None:
@@ -127,7 +162,7 @@ def export_history(api_url: str, output: Path, result_delay_hours: Optional[floa
 
     rows = []
     # Pobieramy i sprawdzamy całą historię przed otwarciem pliku wynikowego.
-    for match in _fetch_matches(api_url):
+    for match in fetch_matches(api_url, date_from=date_from, date_to=date_to):
         row = _history_row(match, result_delay)
         if row is not None:
             rows.append(row)
@@ -156,6 +191,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pobierz historię CS2 z backendu PG")
     parser.add_argument("--api-url", default="http://localhost:3000", help="Bazowy adres backendu")
     parser.add_argument("--output", type=Path, required=True, help="Ścieżka do wynikowego CSV")
+    parser.add_argument("--date-from", type=_timestamp, help="Najwcześniejszy start (ISO 8601)")
+    parser.add_argument("--date-to", type=_timestamp, help="Najpóźniejszy start (ISO 8601)")
     parser.add_argument(
         "--result-delay-hours",
         type=float,
@@ -163,7 +200,10 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     try:
-        count = export_history(args.api_url, args.output, args.result_delay_hours)
+        count = export_history(
+            args.api_url, args.output, args.result_delay_hours,
+            date_from=args.date_from, date_to=args.date_to,
+        )
     except (OSError, ValueError, OverflowError) as error:
         parser.error(str(error))
     print(f"Zapisano {count} meczów CS2 w {args.output}")

@@ -46,16 +46,10 @@ pub fn football_data_uk_season_url(div_code: &str, season_start: i32) -> String 
     format!("https://football-data.co.uk/mmz4281/{code}/{div_code}.csv")
 }
 
-/// Parsuje zapis sezonu z `INGEST_FOOTBALL_SEASONS` (`2023-24`, `2023/24`, `2023-2024` lub `2023`)
+/// Parsuje zapis sezonu z `INGEST_FOOTBALL_START_SEASON` (`2023-24`, `2023/24`, `2023-2024` lub `2023`)
 /// na rok startu sezonu.
 pub fn parse_football_season_year(raw: &str) -> Option<i32> {
-    let cleaned = raw.trim().replace('/', "-");
-    let start_part = cleaned.split('-').next()?.trim();
-    if start_part.len() != 4 {
-        return None;
-    }
-    let year = start_part.parse::<i32>().ok()?;
-    (1900..=2100).contains(&year).then_some(year)
+    crate::config::parse_start_year(raw)
 }
 
 fn build_header_index(header_line: &str) -> HashMap<String, usize> {

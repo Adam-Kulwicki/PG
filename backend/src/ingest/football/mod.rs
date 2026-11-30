@@ -222,30 +222,6 @@ fn configured_leagues(raw: &[String]) -> Vec<&'static LeagueSpec> {
     specs
 }
 
-fn configured_history_years(raw: &[String], current: i32) -> Vec<i32> {
-    let candidates: Vec<i32> = if raw.is_empty() {
-        vec![current - 2, current - 1]
-    } else {
-        raw.iter()
-            .filter_map(|s| {
-                let parsed = parse_football_season_year(s);
-                if parsed.is_none() {
-                    tracing::warn!(season = %s, "Pominięto niepoprawny format INGEST_FOOTBALL_SEASONS");
-                }
-                parsed
-            })
-            .collect()
-    };
-
-    let mut years = Vec::new();
-    for y in candidates {
-        if y != current && !years.contains(&y) {
-            years.push(y);
-        }
-    }
-    years
-}
-
 /// Importuje piłkę nożną wg `INGEST_FOOTBALL_SOURCE`:
 /// 1) `football-data.co.uk` (historia, statystyki bieżącego sezonu i opcjonalnie `fixtures.csv`),
 /// 2) Football-Data.org (jeśli ustawiono `FOOTBALL_DATA_API_KEY`),
@@ -254,7 +230,7 @@ pub async fn sync(state: &AppState, include_history: bool) -> AppResult<usize> {
     let current = season_start_year(Utc::now());
     let leagues = configured_leagues(&state.config.ingest_football_leagues);
     let history_years = if include_history {
-        configured_history_years(&state.config.ingest_football_seasons, current)
+        crate::config::resolve_history_years(state.config.ingest_football_start_season, current)
     } else {
         Vec::new()
     };

@@ -55,7 +55,7 @@ fn sample_football_ingested(
 }
 
 /// Etykiety sezonów z różnych źródeł sprowadzamy do formatu `RRRR-RRRR`,
-/// a `INGEST_FOOTBALL_SEASONS` obsługuje formaty `2023-24`, `2023-2024` i `2023`.
+/// a `INGEST_FOOTBALL_START_SEASON` obsługuje formaty `2023-24`, `2023-2024` i `2023`.
 #[test]
 fn normalizes_season_labels() {
     assert_eq!(normalize_season_label("2023-24"), "2023-2024");

@@ -48,7 +48,7 @@ pub struct IngestStartedResponse {
 ///
 /// * **`football`** — football-data.co.uk (Top 5 lig + fixtures.csv), opcjonalnie Football-Data.org v4 oraz clubelo.com (D - 1, /Fixtures i skalibrowany backfill EloRatings.csv).
 ///
-/// * **`basketball`** — stats.nba.com (Base + Advanced), opcjonalnie BALLDONTLIE (v1/games) i TheSportsDB (Euroliga).
+/// * **`basketball`** — NBA bez kluczy API: stats.nba.com (teamgamelogs Base + Advanced, leaguedashplayerstats), cdn.nba.com (scheduleLeagueV2 + todaysScoreboard), ESPN (kontuzje) oraz opcjonalnie TheSportsDB (Euroliga).
 ///
 /// * **`tennis`** — archiwum Sackmanna (przy history=true) + ESPN Scoreboard (single ATP/WTA).
 ///

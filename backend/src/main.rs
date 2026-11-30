@@ -3,7 +3,7 @@
 
 use axum::{routing::get, Router};
 use backend::{api, config, ingest, state, ws};
-use config::{Config, LogConfig};
+use config::{ColoredLogFormatter, Config, LogConfig};
 use sqlx::postgres::PgPoolOptions;
 use state::AppState;
 use std::time::Duration;
@@ -28,7 +28,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _file_guard = Some(guard);
                 Some(
                     tracing_subscriber::fmt::layer()
-                        .with_ansi(false)
+                        .event_format(ColoredLogFormatter)
+                        .with_ansi(log_cfg.file_color)
                         .with_writer(non_blocking),
                 )
             }
@@ -46,7 +47,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "backend=debug,tower_http=info,sqlx=warn".into()),
         )
-        .with(tracing_subscriber::fmt::layer())
+        .with(
+            tracing_subscriber::fmt::layer()
+                .event_format(ColoredLogFormatter)
+                .with_ansi(log_cfg.color),
+        )
         .with(file_layer)
         .init();
 

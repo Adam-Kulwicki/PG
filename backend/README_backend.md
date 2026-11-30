@@ -26,6 +26,7 @@ Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `toki
   * `202611010003_init_agents_bets.sql` — tabele `agents` (`CHECK (current_bankroll >= 0.00)`) oraz `bets` (maksymalnie jeden zakład agenta na jeden mecz).
   * `202611260001_add_cs2_sport.sql` — rozszerzenie ograniczeń `CHECK (sport IN (...))` w tabelach `competitions`, `participants` i `prediction_models` o dyscyplinę `CS2`.
   * `202611290001_init_users_and_user_bets.sql` — tabele `users` (unikalne case-insensitive indeksy `LOWER(username)` i `LOWER(email)`, `password_hash`, `role` w `('USER', 'ADMIN')`, `token_version`, `initial_bankroll`, `current_bankroll`), `revoked_tokens` (dezaktywowane `jti` z `expires_at`) oraz `user_bets` (`UNIQUE (user_id, match_id)`).
+  * `202611300001_init_nba_players_and_injuries.sql` — tabele `nba_player_season_stats` (`UNIQUE (season, nba_player_id)` — 10 metryk zaawansowanych zawodników z `leaguedashplayerstats` pod `prepare_data.py`) oraz `nba_player_injuries` (`UNIQUE (team_short_code, player_name)` — bieżący snapshot kontuzji i zawieszeń NBA z publicznego API ESPN).
 
 ### Warstwa ETL / Ingest (`src/ingest/`)
 * **Cykliczny harmonogram w tle** (`spawn_scheduler`) uruchamiany przy starcie serwera (sterowany przez `INGEST_ENABLED` oraz `INGEST_INTERVAL_MINUTES`, min. 1 min), synchronizujący kolejno `["football", "basketball", "tennis", "cs2"]` — dane historyczne pobierane są raz na dyscyplinę (do pierwszego udanego importu), a awaria jednego źródła nie blokuje pozostałych. Możliwe jest również ręczne wyzwalanie przez REST API.
@@ -35,15 +36,18 @@ Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `toki
   * Dwuetapowa deduplikacja i bezstratne scalanie w `store_matches`:
     * **Krok A:** dopasowanie w obrębie `competition_id` po parach `{klucz: wartość}` w `external_ids` (`@>` JSONB).
     * **Krok B:** dopasowanie po parze drużyn i oknie ±36 h (dla NBA przy różnicy północy USA/UTC przesunięcie o +23 h i okno ±12 h; symetryczne dopasowanie z automatycznym odwracaniem stron `flip_details_sides` dla koszykówki na terenie neutralnym oraz CS2; ochrona przed scalaniem różnych spotkań przy konfliktujących `external_ids` lub rozbieżnych wynikach).
-    * Wybór dokładniejszego czasu `match_date` (godzina różna od `00:00:00` UTC wygrywa z samą datą, a `utcDate` z Football-Data.org ma pierwszeństwo przed CSV), bezstratne scalanie `MatchDetails::Football` (wynik HT, kolejka, `FootballTeamStats` i `FootballPreMatchElo`), `MatchDetails::Basketball` (kwarty z BALLDONTLIE + statystyki `home_stats`/`away_stats` i `season_type` ze `stats.nba.com`) oraz `MatchDetails::Cs2` (preferencja map z wynikami rundowymi z Kaggle CSV oraz składów popartych `player_stats`), ochrona statusu `FINISHED` przed cofnięciem (z dopuszczeniem wzbogacenia `match_details`) oraz fallback `INSERT ... ON CONFLICT DO UPDATE`.
+    * Wybór dokładniejszego czasu `match_date` (godzina różna od `00:00:00` UTC wygrywa z samą datą, `utcDate` z Football-Data.org ma pierwszeństwo przed CSV, a dla NBA czas UTC z `cdn.nba.com` — w tym mecze o `00:00:00Z` = 19:00 EST — nie jest cofany przez północ z `teamgamelogs`), bezstratne scalanie `MatchDetails::Football` (wynik HT, kolejka, `FootballTeamStats` i `FootballPreMatchElo`), `MatchDetails::Basketball` (kwarty z `todaysScoreboard`, `game_date`, `is_neutral_site`, `season_type` oraz statystyki `home_stats`/`away_stats` ze `stats.nba.com`) oraz `MatchDetails::Cs2` (preferencja map z wynikami rundowymi z Kaggle CSV oraz składów popartych `player_stats`), ochrona statusu `FINISHED` przed cofnięciem (z dopuszczeniem wzbogacenia `match_details`) oraz fallback `INSERT ... ON CONFLICT DO UPDATE`.
 * **Piłka nożna — Top 5 lig Europy (`src/ingest/football/`):** obsługa lig `PL`, `PD`, `BL1`, `SA`, `FL1` (`INGEST_FOOTBALL_LEAGUES`) z trzema trybami sterowanymi przez `INGEST_FOOTBALL_SOURCE` (`auto`, `football_data_uk`, `football_data`):
   * **`football-data.co.uk` (`football_data_uk.rs`):** historia i bieżący sezon CSV (`E0`, `SP1`, `D1`, `I1`, `F1`; obsługa dat 4-cyfrowych `DD/MM/YYYY` oraz starszych 2-cyfrowych `DD/MM/YY`) wraz ze statystykami meczowymi (`xG`, strzały, strzały celne, rożne, faule, kartki, wynik HT) oraz terminarz `fixtures.csv` jako fallback bez klucza API (lub w trybie `football_data_uk`).
   * **Football-Data.org v4 (`football/mod.rs`):** opcjonalne uzupełnienie bieżącego sezonu o oficjalne `utcDate`, numery kolejek i statusy `LIVE`/`POSTPONED`/`CANCELLED`.
   * **`clubelo.com` + archiwum `EloRatings.csv` (`clubelo.rs`, `clubelo_archive.rs`):** przedmeczowe ratingi Elo z dnia `D - 1` (wyciągane z osadzonego JSON-a Vega-Lite `datasets` na `clubelo.com/{slug}` przeciwko *data leakage*), aktualne rankingi ze strony głównej (`eloData`) oraz prawdopodobieństwa `1/X/2` ze strony `/Fixtures` dla meczów `SCHEDULED` (`INGEST_FOOTBALL_CLUBELO_ENABLED`). Dla starszych meczów historycznych, których nie obejmuje wykres live, moduł leniwie ładuje archiwum `EloRatings.csv` (`xgabora/Club-Football-Match-Data` z mirrorem na HuggingFace, atomowy cache `data/clubelo_elo_ratings.csv`, zakres `[2015-01-01, 2025-06-01]` bez estymacji *provisional*) i automatycznie kalibruje offset ligi per kraj jako medianę różnic `elo_live - elo_arch` w oknie `[2023-01-01, 2025-06-01]` (z fallbackiem z PostgreSQL przy `< 20` próbkach). Automatycznie dogrywa brakujące wartości także dla meczów częściowo uzupełnionych (`home_elo` lub `away_elo` równe `NULL`) bez nadpisywania istniejącego Elo live archiwum.
   * Kanoniczna normalizacja nazw drużyn (z dopasowaniem aliasów i kompaktowym ASCII) oraz slugów ClubElo dla wszystkich 5 lig (`teams.rs`, sezony 2014/15–2025/26).
-* **Koszykówka (`src/ingest/basketball.rs`):** integracja trzech źródeł sterowana zmienną `INGEST_NBA_SOURCE` (`auto`, `nba_stats`, `balldontlie`):
-  * **`stats.nba.com/stats/teamgamelogs` (`Base` + `Advanced`):** dane dla `Regular Season` i `Playoffs` (konfigurowalny `NBA_STATS_TIMEOUT_SECS` dom. 90 s / min. 10 s, pauza `NBA_STATS_DELAY_MS` dom. 1500 ms, opcjonalne proxy `NBA_API_PROXY`, retry `3 s / 10 s / 30 s`, dekompresja `gzip`/`deflate`/`brotli`), łączenie po `(GAME_ID, TEAM_ID)` do `BasketballTeamStats` (21 metryk box-score + 9 metryk zaawansowanych), wykrywanie dogrywki (`MIN > 50.0`), obsługa meczów na terenie neutralnym (oba wiersze z `" @ "`) oraz normalizacja nazw drużyn (`LA Clippers` → `Los Angeles Clippers` i nazwy historyczne).
-  * **BALLDONTLIE API (`v1/games`):** terminarz (`SCHEDULED`), mecze `LIVE`, dokładny `datetime` UTC, punkty w kwartach i dogrywkach (`home_q1..4`, `home_ot1..3`, `visitor_q1..4`, `visitor_ot1..3`), obsługa `postponed` i jawnego pola `season`, paginacja kursorowa z pauzą 12 s (dla darmowego limitu 5 req/min) oraz fallback dla historii w trybie `auto`.
+* **Koszykówka (`src/ingest/basketball/`):** pełna integracja NBA **bez żadnych kluczy API** (wspólny zakres historii od `INGEST_NBA_START_SEASON` aż do bieżącego sezonu) + opcjonalna Euroliga:
+  * **`stats.nba.com` (`nba_stats.rs`):** `teamgamelogs` (`Base` + `Advanced` dla `Regular Season` i `Playoffs`, łączenie po `(GAME_ID, TEAM_ID)` do 30 metryk `BasketballTeamStats`, wykrywanie dogrywki `MIN > 50.0`, kalendarzowa data USA `game_date`, wykrywanie terenu neutralnego `is_neutral_site`, normalizacja `"LA Clippers"` → `"Los Angeles Clippers"`) oraz **`leaguedashplayerstats`** (`Advanced`, `PerGame` — 10 metryk zawodników: `PLAYER_ID`, `PLAYER_NAME`, `TEAM_ABBREVIATION`, `GP`, `MIN`, `OFF_RATING`, `DEF_RATING`, `NET_RATING`, `PIE`, `USG_PCT` zapisywanych do `nba_player_season_stats`). Konfigurowalne: `NBA_STATS_TIMEOUT_SECS` (dom. 90 s / min. 10 s), `NBA_STATS_DELAY_MS` (dom. 1500 ms), proxy `NBA_API_PROXY`, retry `3 s / 10 s / 30 s`, dekompresja `gzip`/`deflate`/`brotli`.
+  * **NBA CDN (`nba_cdn.rs`):** publiczne, bezkluczowe pliki JSON na `cdn.nba.com` z tym samym `nba_game_id` co `teamgamelogs` (deterministyczne scalanie w Kroku A `store_matches`):
+    * `scheduleLeagueV2.json` — pełny terminarz bieżącego sezonu (`SCHEDULED`, `LIVE`, `FINISHED`, `POSTPONED`/`CANCELLED`), dokładny `gameDateTimeUTC`, kalendarzowa data USA `game_date`, oficjalna flaga `isNeutral`, obsługa meczów TBD (`teamId == 0`) i filtrowanie prefiksów `002`/`004`.
+    * `todaysScoreboard_00.json` — aktualne statusy `LIVE` oraz punkty w poszczególnych kwartach i dogrywkach (`quarters`, `overtime`).
+  * **ESPN NBA Injuries (`espn_injuries.rs`):** publiczne API `site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries` (sterowane przez `INGEST_NBA_INJURIES_ENABLED`), atomowo podmieniające bieżący snapshot w `nba_player_injuries` z normalizacją statusów (`OUT`, `SUSPENSION`, `DOUBTFUL`, `QUESTIONABLE`, `DAY_TO_DAY`, `PROBABLE`), dat bez sekund oraz 6 niestandardowych kodów ESPN (`GS`→`GSW`, `NO`→`NOP`, `NY`→`NYK`, `SA`→`SAS`, `UTAH`→`UTA`, `WSH`→`WAS`).
   * **Opcjonalna Euroliga z TheSportsDB** (`THESPORTSDB_EUROLEAGUE_ID`).
 * **Tenis (`src/ingest/tennis.rs`):** archiwalne pliki CSV z mirrora **`Aneeshers/tennis-sackmann-archive`** (ATP/WTA, pomijanie walkowerów `W/O` i `DEF`, rozkładanie rund drabinki na kolejne dni wg `draw_size`, deterministyczne losowanie strony `home`/`away` na podstawie FNV-1a przeciwko *data leakage*) + bieżące drabinki z **ESPN Scoreboard API** (wyłącznie single, pomijanie zawodników `TBD` i zakończonych meczów bez rozstrzygnięcia).
 * **Counter-Strike 2 (`src/ingest/cs2/`):** hybryda dwóch niezależnych źródeł (błąd jednego nie blokuje drugiego):
@@ -74,10 +78,10 @@ Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `toki
 * Kompletny router REST pod `/api/v1` (w tym `/auth/*`, `/users/*`, paginacja i zakres dat w `GET /api/v1/matches`), diagnostyka `/health` oraz interaktywna dokumentacja **Swagger UI** pod `/docs` (z przyciskiem **Authorize** pod `bearer_auth` JWT) i specyfikacja OpenAPI 3 pod `/api-docs/openapi.json` (`utoipa` + `utoipa-swagger-ui`).
 * Hub WebSocket pod `/ws/agent` oparty o `tokio::sync::broadcast` (bufor 1024 wiadomości), uwierzytelnianie przed upgrade'em (`401 Unauthorized` przy złym `agent_id`/`api_key` lub nieaktywnym koncie), obsługę komend `PLACE_BET` i `GET_BANKROLL` (z uwzględnieniem wirtualnych portfeli podczas aktywnego backtestu) oraz mechanizm **Late Joiners** (`src/ws/session.rs` – wysyłanie zaległych okazji meczowych po nawiązaniu połączenia).
 * Jednolita obsługa błędów `AppError` (`src/error.rs`) mapowana na odpowiedzi JSON `{"error": "...", "code": "..."}` wraz z mapowaniem kolizji unikalności PostgreSQL (`23505`) na `409 Conflict` / `409 BET_REJECTED`.
-* **Logowanie (`tracing` + `tracing-appender`):** wyjście na `stdout` sterowane przez `RUST_LOG` oraz opcjonalny zapis do dziennych plików `backend.log.YYYY-MM-DD` z rotacją (`LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_FILES`).
+* **Logowanie (`tracing` + `tracing-appender`):** kolorowy formatter `ColoredLogFormatter` (`INFO` zielony, `WARN` żółty, `ERROR` czerwony, `DEBUG` cyjan, `TRACE` magenta) dla `stdout` (`LOG_COLOR`, dom. `true`) oraz opcjonalnego zapisu do dziennych plików `backend.log.YYYY-MM-DD` z rotacją (`LOG_TO_FILE`, `LOG_FILE_COLOR` dom. `true` pod `tail -f`, `LOG_DIR`, `LOG_MAX_FILES`), poziom sterowany przez `RUST_LOG`.
 
 ### Testy i CI/CD
-* Zestaw **63 testów** w 11 plikach w `tests/`: `auth.rs`, `backtester.rs`, `betting_exchange.rs`, `openapi.rs`, `predictions.rs`, `settlement.rs`, `ingest_football.rs`, `ingest_basketball.rs`, `ingest_tennis.rs`, `ingest_cs2.rs`, `logging.rs` oraz 7 plików `tests/fixtures/` (`nba_base_sample.json`, `nba_advanced_sample.json`, `football_data_uk_e0_sample.csv`, `clubelo_team_page_sample.html`, `clubelo_home_and_fixtures_sample.html`, `clubelo_archive_sample.csv`, `cs2_kaggle_sample.csv`) — obejmujący m.in. Argon2id, walidację danych rejestracji, JWT (`jti`, `token_version`, wygaśnięcie, weryfikacja `HS256`), `football-data.co.uk`, `clubelo.com` (`D - 1` i kalibrację archiwum `EloRatings.csv`), `stats.nba.com`, BALLDONTLIE, TheSportsDB, Sackmanna, ESPN, Kaggle CS2 CSV (raw + ZIP), PandaScore, deduplikację/scalanie, wyliczanie kursów, walidację stawek, wirtualne portfele backtestera, rotację logów i pełny kontrakt OpenAPI (wraz z asercjami nieujawniania `api_key`, `password_hash`, `token_version` i `email` w rankingu).
+* Zestaw **66 testów** w 11 plikach w `tests/`: `auth.rs`, `backtester.rs`, `betting_exchange.rs`, `openapi.rs`, `predictions.rs`, `settlement.rs`, `ingest_football.rs`, `ingest_basketball.rs`, `ingest_tennis.rs`, `ingest_cs2.rs`, `logging.rs` oraz **11 plików `tests/fixtures/`** (`nba_base_sample.json`, `nba_advanced_sample.json`, `nba_schedule_sample.json`, `nba_scoreboard_sample.json`, `nba_player_stats_sample.json`, `espn_nba_injuries_sample.json`, `football_data_uk_e0_sample.csv`, `clubelo_team_page_sample.html`, `clubelo_home_and_fixtures_sample.html`, `clubelo_archive_sample.csv`, `cs2_kaggle_sample.csv`) — obejmujący m.in. Argon2id, walidację danych rejestracji, JWT (`jti`, `token_version`, wygaśnięcie, weryfikacja `HS256`), `football-data.co.uk`, `clubelo.com` (`D - 1` i kalibrację archiwum `EloRatings.csv`), `stats.nba.com` (`teamgamelogs` i `leaguedashplayerstats`), `cdn.nba.com` (`scheduleLeagueV2` i `todaysScoreboard`), ESPN NBA injuries, TheSportsDB, Sackmanna, ESPN Tennis, Kaggle CS2 CSV (raw + ZIP + filtr roku), PandaScore, konfigurację roku startowego, deduplikację/scalanie, wyliczanie kursów, walidację stawek, wirtualne portfele backtestera, rotację logów i pełny kontrakt OpenAPI (wraz z asercjami nieujawniania `api_key`, `password_hash`, `token_version` i `email` w rankingu).
 * Workflow GitHub Actions:
   * `.github/workflows/backend-check.yml` (`pull_request` na `dev`/`prod` oraz `workflow_call`): `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`.
   * `.github/workflows/backend-build.yml` (`push` na `dev`/`prod`): wywołuje `backend-check.yml`, buduje natywne obrazy Multi-Arch (`linux/amd64`, `linux/arm64`) oraz scala manifest w `ghcr.io` pod tagi `:dev`, `:prod` i `:latest` dla `prod`.
@@ -235,16 +239,21 @@ backend/
 │   ├── 202611010002_init_predictions.sql
 │   ├── 202611010003_init_agents_bets.sql
 │   ├── 202611260001_add_cs2_sport.sql
-│   └── 202611290001_init_users_and_user_bets.sql
+│   ├── 202611290001_init_users_and_user_bets.sql
+│   └── 202611300001_init_nba_players_and_injuries.sql
 ├── tests/                      # Testy jednostkowe i domenowe (cargo test)
 │   ├── fixtures/
 │   │   ├── clubelo_archive_sample.csv
 │   │   ├── clubelo_home_and_fixtures_sample.html
 │   │   ├── clubelo_team_page_sample.html
 │   │   ├── cs2_kaggle_sample.csv
+│   │   ├── espn_nba_injuries_sample.json
 │   │   ├── football_data_uk_e0_sample.csv
 │   │   ├── nba_advanced_sample.json
-│   │   └── nba_base_sample.json
+│   │   ├── nba_base_sample.json
+│   │   ├── nba_player_stats_sample.json
+│   │   ├── nba_schedule_sample.json
+│   │   └── nba_scoreboard_sample.json
 │   ├── auth.rs
 │   ├── backtester.rs
 │   ├── betting_exchange.rs
@@ -269,6 +278,7 @@ backend/
     │   └── extractor.rs        # Extractory Axum AuthUser (sprawdzenie DB + revoked_tokens) i AdminUser
     ├── models/
     │   ├── mod.rs
+    │   ├── basketball.rs       # NbaPlayerStatsDto, NbaPlayerInjuryDto
     │   ├── match_model.rs      # Match, MatchOdds, MatchWithDetailsDto, MatchDetails i statystyki 4 sportów
     │   ├── participant.rs      # Competition, Participant
     │   ├── prediction.rs       # PredictionModel, Prediction, CreatePredictionDto
@@ -280,7 +290,8 @@ backend/
     │   ├── health.rs           # GET /health
     │   ├── auth.rs             # POST /auth/register, /login, /logout, /change-password, GET /auth/me
     │   ├── users.rs            # GET /users/leaderboard, GET/POST /users/me/bets, GET /users/{id}/bets (ADMIN)
-    │   ├── matches.rs          # GET /matches (filtry, paginacja, zakres dat), GET /matches/{id}
+    │   ├── matches.rs          # GET /matches (filtry w tym competition, paginacja, zakres dat), GET /matches/{id}
+    │   ├── basketball.rs       # GET /basketball/players, GET /basketball/injuries
     │   ├── agents.rs           # GET/POST /agents, /leaderboard, /{id}/bets
     │   ├── predictions.rs      # POST /predictions + walidacja + wyliczanie MARKET_AVG + broadcast WS
     │   ├── ingest.rs           # POST /ingest/{sport}
@@ -304,7 +315,11 @@ backend/
         │   ├── football_data_uk.rs # Parser CSV football-data.co.uk i fixtures.csv
         │   ├── clubelo.rs      # Parser clubelo.com (D - 1, eloData i /Fixtures)
         │   └── clubelo_archive.rs  # Skalibrowany backfill historyczny z EloRatings.csv (cache w data/)
-        ├── basketball.rs       # stats.nba.com (Base+Advanced) + BALLDONTLIE + TheSportsDB
+        ├── basketball/         # Koszykówka (NBA bez kluczy API + opcj. Euroliga)
+        │   ├── mod.rs          # Orkiestracja sync(), normalizacja nazw/kodów NBA i TheSportsDB
+        │   ├── nba_stats.rs    # stats.nba.com (teamgamelogs Base+Advanced, leaguedashplayerstats)
+        │   ├── nba_cdn.rs      # cdn.nba.com (scheduleLeagueV2.json, todaysScoreboard_00.json)
+        │   └── espn_injuries.rs    # Publiczne API ESPN (raport kontuzji i zawieszeń NBA)
         ├── tennis.rs           # Mirror Sackmanna + ESPN Scoreboard
         └── cs2/                # Counter-Strike 2 (hybryda)
             ├── mod.rs          # Orkiestracja sync()
@@ -333,8 +348,10 @@ backend/
 | `POST` | `/api/v1/users/me/bets` | `Bearer` | `201 Created` | Postawienie kuponu przez zalogowanego typera (`user_bets`) |
 | `GET` | `/api/v1/users/me/bets` | `Bearer` | `200 OK` | Historia kuponów zalogowanego typera (opcjonalne `?status=...&limit=...&offset=...`) |
 | `GET` | `/api/v1/users/{id}/bets` | `Bearer` (`ADMIN`) | `200 OK` | Historia kuponów wybranego typera po `id` — wyłącznie dla roli `ADMIN` |
-| `GET` | `/api/v1/matches` | Public | `200 OK` | Lista meczów z opcjonalnym filtrowaniem (`sport`, `status`, `season`), paginacją (`limit`, `offset`) i zakresem dat (`date_from`, `date_to`) |
-| `GET` | `/api/v1/matches/{id}` | Public | `200 OK` | Szczegóły pojedynczego meczu z kursami `MARKET_AVG` i `match_details` |
+| `GET` | `/api/v1/matches` | Public | `200 OK` | Lista meczów z opcjonalnym filtrowaniem (`sport`, `competition`, `status`, `season`), paginacją (`limit`, `offset`) i zakresem dat (`date_from`, `date_to`) |
+| `GET` | `/api/v1/matches/{id}` | Public | `200 OK` | Szczegóły pojedynczego meczu z kodami drużyn (`short_code`), kursami `MARKET_AVG` i `match_details` |
+| `GET` | `/api/v1/basketball/players` | Public | `200 OK` | Sezonowe statystyki zaawansowane zawodników NBA (`leaguedashplayerstats` + bieżący `injury_status`) |
+| `GET` | `/api/v1/basketball/injuries` | Public | `200 OK` | Bieżący raport kontuzji i zawieszeń zawodników NBA z ESPN (opcjonalne `?team=...&status=...`) |
 | `GET` | `/api/v1/agents` | Public | `200 OK` | Lista zarejestrowanych agentów (bez `api_key`) |
 | `POST` | `/api/v1/agents` | Public | `201 Created` | Rejestracja nowego agenta |
 | `GET` | `/api/v1/agents/leaderboard` | Public | `200 OK` | Ranking agentów posortowany malejąco wg `current_bankroll` |
@@ -425,21 +442,34 @@ Wymaga tokenu JWT konta z rolą `ADMIN` (`401` bez tokenu, `403 FORBIDDEN` dla r
 Zwraca listę meczów (`MatchWithDetailsDto`) posortowaną rosnąco po `match_date`, a następnie `id` (`ORDER BY m.match_date ASC, m.id ASC`), wraz z nazwami uczestników i kursami `MARKET_AVG` (`odds_home`, `odds_draw`, `odds_away` — `null`, jeśli mecz nie ma jeszcze kursów).
 * **Opcjonalne parametry query:**
   * `sport` — `FOOTBALL`, `BASKETBALL`, `TENNIS` lub `CS2` (wielkość liter bez znaczenia)
+  * `competition` — kod rozgrywek (`competitions.external_code`, wielkość liter bez znaczenia), np. `NBA`, `EUROLEAGUE`, `PL`, `ATP`
   * `status` — `SCHEDULED`, `LIVE`, `FINISHED`, `POSTPONED` lub `CANCELLED` (wielkość liter bez znaczenia)
   * `season` — dokładna etykieta sezonu z bazy, np. `2024-2025`, `2026`, `2026-2027`
   * `limit` — maksymalna liczba wyników na stronę (przycinana do zakresu `1..=5000`, `MAX_MATCHES_LIMIT = 5000`; brak parametru = wszystkie pasujące mecze)
   * `offset` — przesunięcie wyników do paginacji (domyślnie `0`; wartości ujemne sprowadzane do `0`)
   * `date_from` — dolna granica daty meczu w UTC w formacie RFC 3339 (`match_date >= date_from`), np. `2024-10-01T00:00:00Z`
   * `date_to` — górna granica daty meczu w UTC w formacie RFC 3339 (`match_date <= date_to`), np. `2025-05-01T00:00:00Z`
-* **Pola `MatchWithDetailsDto`:** `id`, `sport`, `competition_name`, `season`, `match_date`, `status`, `home_participant_id`, `home_name`, `away_participant_id`, `away_name`, `home_score`, `away_score`, `winner`, `match_details`, `odds_home`, `odds_draw`, `odds_away`.
+* **Pola `MatchWithDetailsDto`:** `id`, `sport`, `competition_code`, `competition_name`, `season`, `match_date`, `status`, `home_participant_id`, `home_name`, `home_short_code`, `away_participant_id`, `away_name`, `away_short_code`, `home_score`, `away_score`, `winner`, `match_details`, `odds_home`, `odds_draw`, `odds_away`.
 * **Polimorficzna struktura `match_details` (rozpoznawana po `sport_type`):**
   * `"football"`: `ht_home`, `ht_away`, `round` oraz opcjonalnie `home_stats` / `away_stats` (`FootballTeamStats`: `xg`, `shots`, `shots_on_target`, `corners`, `fouls`, `yellow_cards`, `red_cards`) i `pre_match_elo` (`FootballPreMatchElo`: `home_elo`, `away_elo`, `elo_diff`, `home_rank`, `away_rank`, `clubelo_prob_home`, `clubelo_prob_draw`, `clubelo_prob_away`),
-  * `"basketball"`: `quarters`, `overtime` oraz opcjonalnie `season_type` (`"Regular Season"` / `"Playoffs"`), `home_stats` i `away_stats` (`BasketballTeamStats` — 21 statystyk `Base`: `min`, `fgm`, `fga`, `fg_pct`, `fg3m`, `fg3a`, `fg3_pct`, `ftm`, `fta`, `ft_pct`, `oreb`, `dreb`, `reb`, `ast`, `tov`, `stl`, `blk`, `blka`, `pf`, `pfd`, `plus_minus` oraz 9 metryk `Advanced`: `off_rating`, `def_rating`, `net_rating`, `pace`, `efg_pct`, `ts_pct`, `tm_tov_pct`, `oreb_pct`, `pie`),
+  * `"basketball"`: `quarters`, `overtime` oraz opcjonalnie `game_date` (kalendarzowa data meczu `"YYYY-MM-DD"` w czasie ligi pod `DAYS_REST`/`IS_B2B`), `is_neutral_site` (teren neutralny pod ELO), `season_type` (`"Regular Season"` / `"Playoffs"`), `home_stats` i `away_stats` (`BasketballTeamStats` — 21 statystyk `Base`: `min`, `fgm`, `fga`, `fg_pct`, `fg3m`, `fg3a`, `fg3_pct`, `ftm`, `fta`, `ft_pct`, `oreb`, `dreb`, `reb`, `ast`, `tov`, `stl`, `blk`, `blka`, `pf`, `pfd`, `plus_minus` oraz 9 metryk `Advanced`: `off_rating`, `def_rating`, `net_rating`, `pace`, `efg_pct`, `ts_pct`, `tm_tov_pct`, `oreb_pct`, `pie`),
   * `"tennis"`: `surface`, `best_of`, `sets`, `home_aces`, `away_aces`,
   * `"cs2"`: opcjonalnie `best_of`, `tournament_name`, `tournament_tier`, `maps` (`Cs2MapResult`: `map_name`, `home_score`, `away_score`, `winner`), `home_roster` / `away_roster` (`Cs2Player`: `external_id`, `name`), `player_stats` (`Cs2PlayerStats`: `team_side`, `player_id`, `name`, `kills`, `deaths`, `assists`, `adr`, `kast`, `kddiff`) oraz `veto` (`Cs2VetoAction`: `order`, `team_side`, `action`, `map_name`).
 
 #### `GET /api/v1/matches/{id}`
 Zwraca szczegóły pojedynczego meczu (`MatchWithDetailsDto`) lub `404 Not Found`, jeśli mecz nie istnieje.
+
+#### `GET /api/v1/basketball/players`
+Zwraca sezonowe statystyki zaawansowane zawodników NBA (`NbaPlayerStatsDto`) z `stats.nba.com/stats/leaguedashplayerstats` (`Advanced`, `PerGame`) — komplet 10 kolumn wymaganych przez `engines/basketball_engine/prepare_data.py` (`nba_player_id`, `player_name`, `team_short_code`, `gp`, `min`, `off_rating`, `def_rating`, `net_rating`, `pie`, `usg_pct`) wraz z `season`, `team_participant_id`, `updated_at` oraz polem `injury_status` dołączanym wyłącznie dla bieżącego sezonu (ochrona przed *data leakage* w backteście).
+* **Opcjonalne parametry query:**
+  * `season` — sezon w formacie `"2026-2027"` lub `"2026-27"` (brak parametru = najnowszy dostępny sezon w bazie)
+  * `team` — 3-literowy kod drużyny NBA (np. `LAL`, `GSW`, case-insensitive; obsługuje też aliasy ESPN typu `GS`, `WSH`)
+
+#### `GET /api/v1/basketball/injuries`
+Zwraca bieżący snapshot raportu kontuzji i zawieszeń NBA (`NbaPlayerInjuryDto`) z publicznego API ESPN (`espn_player_id`, `player_name`, `team_short_code`, `team_name`, `team_participant_id`, `status`, `raw_status`, `injury_type`, `return_date`, `short_comment`, `reported_at`, `updated_at`), gotowy jako lista `missing_players` do `calculate_missing_penalty()`.
+* **Opcjonalne parametry query:**
+  * `team` — kod drużyny NBA (np. `ATL`, `GSW`)
+  * `status` — pojedynczy status lub lista rozdzielona przecinkami, np. `OUT,SUSPENSION,DOUBTFUL` (normalizowane do `OUT`, `SUSPENSION`, `DOUBTFUL`, `QUESTIONABLE`, `DAY_TO_DAY`, `PROBABLE`)
 
 #### `GET /api/v1/agents`
 Zwraca listę wszystkich zarejestrowanych agentów (`Agent`) posortowaną rosnąco po `id` (pole `api_key` ma `#[serde(skip_serializing)]`, więc nie jest zwracane).
@@ -592,13 +622,14 @@ Wszystkie ustawienia aplikacji wczytywane są w `src/config.rs` (oraz w `src/mai
 | `JWT_TTL_HOURS` | Nie | `24` | Czas ważności tokenu JWT w godzinach (min. `1`) |
 | `USER_INITIAL_BANKROLL` | Nie | `1000.00` | Kapitał początkowy nadawany po stronie serwera nowym użytkownikom przy rejestracji (`> 0`, maks. 2 miejsca po przecinku) |
 | `RUST_LOG` | Nie | `backend=debug,tower_http=info,sqlx=warn` | Poziom logowania (`tracing`); w `docker-compose.yml` ustawiana na `info` |
+| `LOG_COLOR` | Nie | `true` | Kolorowanie wiadomości na `stdout` kodami ANSI (`INFO` zielony, `WARN` żółty, `ERROR` czerwony, `DEBUG` cyjan, `TRACE` magenta; `false`/`0`/`no` wyłącza) |
+| `LOG_FILE_COLOR` | Nie | `true` | Zapisywanie kodów kolorów ANSI także w plikach `backend.log.*` (kolory widoczne w `tail -f`; `false`/`0`/`no` zapisuje czysty tekst) |
 | `LOG_TO_FILE` | Nie | `false` | Włącza jednoczesny zapis logów do dziennych plików `backend.log.YYYY-MM-DD` (`true`/`1`/`yes`) |
 | `LOG_DIR` | Nie | `logs` | Katalog na pliki logów (w `docker-compose.yml` mapowany wolumenem `./logs:/app/logs`) |
 | `LOG_MAX_FILES` | Nie | `14` | Maksymalna liczba przechowywanych dziennych plików logów (`0` = bez limitu) |
 | `BACKEND_IMAGE_TAG` | Nie *(Docker Compose)* | `dev` | Tag obrazu backendu w `docker-compose.yml` (`ghcr.io/adam-kulwicki/bankrut-backend:${BACKEND_IMAGE_TAG:-dev}`) |
 | `FOOTBALL_DATA_API_KEY` | Nie | `None` | Klucz do Football-Data.org (opcjonalne uzupełnienie bieżącego sezonu piłki nożnej o `utcDate`, kolejki i statusy `LIVE`; pusta wartość traktowana jako `None`) |
-| `BALLDONTLIE_API_KEY` | Nie | `None` | Klucz do BALLDONTLIE (terminarz, kwarty, dokładny `datetime` UTC NBA oraz fallback historii; pusta wartość traktowana jako `None`) |
-| `THESPORTSDB_EUROLEAGUE_ID` | Nie | `None` | ID ligi Euroligi w TheSportsDB (bez niego lub przy pustej wartości Euroliga jest pomijana) |
+| `THESPORTSDB_EUROLEAGUE_ID` | Nie | `None` | ID ligi Euroligi w TheSportsDB (bez niego lub przy pustej wartości Euroliga jest pomijana; NBA nie wymaga żadnego klucza API) |
 | `PANDASCORE_API_KEY` | Nie | `None` | Klucz Bearer do PandaScore Free (`/csgo/*` i `/tournaments/{id}/rosters`) — terminarz, mecze `LIVE`, bieżące wyniki i składy CS2 |
 | `KAGGLE_API_TOKEN` | Nie | `None` | Access token Bearer (`KGAT_...`) do automatycznego sprawdzania wersji i pobierania CSV CS2 (`ektarr/counter-strike-pro-matches`) do `data/cs2_games.csv` |
 | `BOOKMAKER_MARGIN` | Nie | `0.05` | Marża bukmacherska stosowana przy wyliczaniu kursów `MARKET_AVG` z prawdopodobieństw modeli (`[0.00, 1.00)`) |
@@ -607,14 +638,15 @@ Wszystkie ustawienia aplikacji wczytywane są w `src/config.rs` (oraz w `src/mai
 | `INGEST_FOOTBALL_SOURCE` | Nie | `auto` | Strategia źródła meczów piłki nożnej: `auto` (`football-data.co.uk` + Football-Data.org + `fixtures.csv`), `football_data_uk` (akceptuje też `football-data-uk`, `footballdatauk`, `csv`), `football_data` (akceptuje też `football-data`, `footballdata`) |
 | `INGEST_FOOTBALL_LEAGUES` | Nie | `PL` | Lista kodów lig Top 5 rozdzielona przecinkami (`PL,PD,BL1,SA,FL1`) |
 | `INGEST_FOOTBALL_CLUBELO_ENABLED` | Nie | `true` | Czy wzbogacać mecze piłkarskie o przedmeczowe ratingi Elo (`D - 1`) i prognozy z `clubelo.com` (`false`/`0`/`no` wyłącza) |
-| `INGEST_FOOTBALL_SEASONS` | Nie | `[]` *(2 ostatnie zakończone sezony)* | Lista sezonów historycznych piłki nożnej rozdzielona przecinkami, np. `2023-24,2024-25`, `2023-2024` lub `2023` |
-| `INGEST_NBA_SOURCE` | Nie | `auto` | Strategia wyboru źródła danych NBA: `auto` (`stats.nba.com` + BALLDONTLIE jako terminarz/kwarty/fallback), `nba_stats` (akceptuje też `nba-stats`, `nbastats` — wyłącznie `stats.nba.com`), `balldontlie` (wyłącznie BALLDONTLIE, wymaga klucza API) |
-| `NBA_API_PROXY` | Nie | `None` | Opcjonalne proxy HTTP/HTTPS wyłącznie dla `stats.nba.com` (np. `http://user:pass@host:port`) |
-| `NBA_STATS_TIMEOUT_SECS` | Nie | `90` | Limit czasu (w sekundach, przycinany od dołu do `10`) pojedynczego zapytania do `stats.nba.com` |
+| `INGEST_FOOTBALL_START_SEASON` | Nie | `None` *(2 ostatnie zakończone sezony)* | Rok startowy historii piłki nożnej (pobiera sezony `start..=current`, np. `2022`, `2022-23` lub `2022-2023`; zastępuje przestarzałe `INGEST_FOOTBALL_SEASONS`) |
+| `INGEST_NBA_START_SEASON` | Nie | `None` *(2 ostatnie zakończone sezony; w `.env.example`: `2018`)* | Rok startowy historii NBA dla `teamgamelogs` i `leaguedashplayerstats` (pobiera sezony `start..=current`, np. `2018`, `2018-19`; zastępuje przestarzałe `INGEST_NBA_SEASONS`) |
+| `INGEST_NBA_INJURIES_ENABLED` | Nie | `true` | Czy synchronizować bieżący raport kontuzji i zawieszeń NBA z publicznego API ESPN (`false`/`0`/`no` wyłącza) |
+| `NBA_API_PROXY` | Nie | `None` | Opcjonalne proxy HTTP/HTTPS dla `stats.nba.com` i `cdn.nba.com` (np. `http://user:pass@host:port`) |
+| `NBA_STATS_TIMEOUT_SECS` | Nie | `90` | Limit czasu (w sekundach, przycinany od dołu do `10`) pojedynczego zapytania do `stats.nba.com` / `cdn.nba.com` |
 | `NBA_STATS_DELAY_MS` | Nie | `1500` | Pauza (w milisekundach) między zapytaniami do `stats.nba.com` |
-| `INGEST_NBA_SEASONS` | Nie | `[]` *(2 ostatnie zakończone sezony)* | Lista lat startu sezonów historycznych NBA, np. `2023,2024` (bieżący sezon jest synchronizowany osobno i nie jest powielany) |
-| `INGEST_TENNIS_YEARS` | Nie | `[]` *(2 ostatnie zakończone lata)* | Lista lat historycznych dla archiwum Sackmanna, np. `2023,2024` |
+| `INGEST_TENNIS_START_YEAR` | Nie | `None` *(2 ostatnie zakończone lata)* | Rok startowy historii tenisa dla archiwum Sackmanna (`start..current_year`, bieżący rok z ESPN; zastępuje przestarzałe `INGEST_TENNIS_YEARS`) |
 | `INGEST_TENNIS_TOURS` | Nie | `ATP` | Toury tenisowe do synchronizacji (`ATP`, `WTA`) |
+| `INGEST_CS2_START_YEAR` | Nie | `None` *(cały dataset CSV)* | Opcjonalny rok startowy filtrowania meczów CS2 z Kaggle CSV (`match_date.year() >= start_year`) |
 
 ---
 
@@ -649,13 +681,13 @@ BACKEND_IMAGE_TAG=prod docker compose up -d --no-build
 ### 1. Niezawodność i deduplikacja w warstwie Ingest / ETL
 * [x] **Zaawansowana deduplikacja meczów w `store_matches` (`src/ingest/mod.rs`):** Wdrożono dopasowanie po `external_ids @>` oraz po parze drużyn i oknie ±36 h (dla NBA ±12 h z przesunięciem +23 h, symetryczne dopasowanie i odwracanie stron dla koszykówki oraz CS2), preferowanie dokładniejszego czasu `match_date` oraz bezstratne scalanie `MatchDetails::Football`, `MatchDetails::Basketball` i `MatchDetails::Cs2`.
 * [x] **Poprawa parsowania zmiennych listowych i pustych kluczy w `src/config.rs`:** Wdrożono przycinanie i filtrowanie pustych elementów w `env_list` oraz helper `env_non_empty` traktujący puste klucze API jako `None`.
-* [ ] **Separacja sezonów archiwalnych od bieżących:** Domyślne zakresy historyczne oraz ręczne `INGEST_NBA_SEASONS` i `INGEST_FOOTBALL_SEASONS` (`season != current`) są już odseparowane od sezonu bieżącego; do dodania pozostaje analogiczny strażnik przy ręcznym ustawieniu `INGEST_TENNIS_YEARS`.
+* [x] **Separacja sezonów archiwalnych od bieżących i jednolity rok startowy:** Wdrożono wspólną logikę `parse_start_year` / `resolve_history_years` dla wszystkich 4 dyscyplin (`INGEST_FOOTBALL_START_SEASON`, `INGEST_NBA_START_SEASON`, `INGEST_TENNIS_START_YEAR`, `INGEST_CS2_START_YEAR`) z łagodnym fallbackiem *deprecated* dla starych zmiennych listowych oraz ścisłą separacją archiwum Sackmanna (`< current_year`) od ESPN.
 
 ### 2. Rozszerzenie danych i dyscyplin sportowych
 * [x] **4. dyscyplina sportowa — Counter-Strike 2 (`src/ingest/cs2/`):** Wdrożono migrację `202611260001_add_cs2_sport.sql`, wariant `MatchDetails::Cs2` (`maps`, `home_roster`/`away_roster`, `player_stats`, `veto`) oraz hybrydowy ingest z PandaScore Free i Kaggle CSV (`ektarr/counter-strike-pro-matches`).
 * [ ] **5. dyscyplina sportowa (pełne 5 dyscyplin):** Dodanie ostatniej, 5. dyscypliny do migracji (`CHECK` w `competitions` / `participants` / `prediction_models`), wariantu `MatchDetails` oraz nowego workera w `src/ingest/`.
 * [x] **Zaawansowane statystyki i rankingi dla piłki nożnej (`src/ingest/football/`):** Wdrożono pobieranie `xG`, strzałów, rożnych, fauli i kartek z `football-data.co.uk` oraz przedmeczowych ratingów Elo (`D - 1`) i prognoz `/Fixtures` z `clubelo.com` dla Top 5 lig Europy (`PL, PD, BL1, SA, FL1`).
-* [x] **Wzbogacenie statystyk koszykówki (`src/ingest/basketball.rs`):** Wdrożono odczyt punktów w kwartach i dogrywkach (`quarters`) z `balldontlie.io` oraz integrację statystyk meczowych `Base` i `Advanced` ze `stats.nba.com/stats/teamgamelogs` (`BasketballTeamStats`, z opcją `NBA_API_PROXY`).
+* [x] **Wzbogacenie statystyk koszykówki pod `prepare_data.py` (`src/ingest/basketball/`, `/api/v1/basketball/*`):** Usunięto BALLDONTLIE na rzecz bezkluczowego NBA CDN (`scheduleLeagueV2.json` + `todaysScoreboard_00.json`), rozszerzono `stats.nba.com` o `leaguedashplayerstats` (`nba_player_season_stats`), dodano bieżący raport kontuzji i zawieszeń z ESPN (`nba_player_injuries`), wystawiono endpointy `GET /api/v1/basketball/players` i `GET /api/v1/basketball/injuries` oraz uzupełniono `GET /api/v1/matches` o `competition_code`, `home_short_code`, `away_short_code`, filtr `competition`, `game_date` i `is_neutral_site`.
 * [x] **Automatyczne wyliczanie kursów `MARKET_AVG` (`src/domain/odds.rs`):** Wdrożono wyliczanie kursów bukmacherskich w `POST /api/v1/predictions` na podstawie prawdopodobieństw modeli i marży `BOOKMAKER_MARGIN` (rynek `1X2` dla piłki i `12` dla koszykówki/tenisa/CS2, także dla meczów `FINISHED` pod backtester); opcjonalny web scraper kursów pozostaje kierunkiem rozwojowym.
 
 ### 3. Rozwój giełdy, typerów, API i backtestera

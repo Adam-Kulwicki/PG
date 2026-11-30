@@ -36,6 +36,8 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
         ("/api/v1/users/{id}/bets", "get"),
         ("/api/v1/matches", "get"),
         ("/api/v1/matches/{id}", "get"),
+        ("/api/v1/basketball/players", "get"),
+        ("/api/v1/basketball/injuries", "get"),
         ("/api/v1/agents", "get"),
         ("/api/v1/agents", "post"),
         ("/api/v1/agents/leaderboard", "get"),
@@ -85,6 +87,8 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
         "FootballTeamStats",
         "FootballPreMatchElo",
         "BasketballTeamStats",
+        "NbaPlayerStatsDto",
+        "NbaPlayerInjuryDto",
         "Cs2MapResult",
         "Cs2Player",
         "Cs2PlayerStats",
@@ -199,10 +203,30 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
         );
     }
 
+    let match_dto_props = schemas["MatchWithDetailsDto"]["properties"]
+        .as_object()
+        .expect("brak properties w schemacie MatchWithDetailsDto");
+    for field in ["competition_code", "home_short_code", "away_short_code"] {
+        assert!(
+            match_dto_props.contains_key(field),
+            "MatchWithDetailsDto powinno udostępniać pole {field}"
+        );
+    }
+
+    let match_query_params = paths["/api/v1/matches"]["get"]["parameters"]
+        .as_array()
+        .expect("GET /api/v1/matches powinno deklarować parametry query");
+    assert!(
+        match_query_params
+            .iter()
+            .any(|p| p["name"].as_str() == Some("competition")),
+        "GET /api/v1/matches powinno obsługiwać parametr competition"
+    );
+
     let tags = spec["tags"]
         .as_array()
         .expect("brak listy tags w specyfikacji");
-    assert_eq!(tags.len(), 8, "oczekiwano dokładnie 8 tagów w OpenAPI");
+    assert_eq!(tags.len(), 9, "oczekiwano dokładnie 9 tagów w OpenAPI");
 }
 
 #[test]

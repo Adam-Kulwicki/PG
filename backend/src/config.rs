@@ -1,11 +1,20 @@
 // src/config.rs
 //! Konfiguracja aplikacji wczytywana ze zmiennych środowiskowych (ustawianych w docker-compose.yml).
 
-use std::env;
+use std::{env, fmt};
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
+use chrono::{SecondsFormat, Utc};
 use rust_decimal::Decimal;
+use tracing::{
+    field::{Field, Visit},
+    Event, Level, Subscriber,
+};
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
+use tracing_subscriber::{
+    fmt::{format::Writer, FmtContext, FormatEvent, FormatFields, FormattedFields},
+    registry::LookupSpan,
+};
 
 use crate::domain::odds::default_bookmaker_margin;
 
@@ -41,7 +50,152 @@ pub const DEFAULT_LOG_MAX_FILES: usize = 14;
 /// Prefiks nazw plików logów tworzących wzorzec `backend.log.YYYY-MM-DD`.
 pub const LOG_FILE_PREFIX: &str = "backend.log";
 
-/// Ustawienia zapisu logów do dziennych plików (`LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_FILES`).
+/// Sekwencje kolorów ANSI dla poszczególnych poziomów logowania:
+/// * `INFO` — zielony (`\x1b[32m`),
+/// * `WARN` — żółty (`\x1b[33m`),
+/// * `ERROR` — pogrubiony czerwony (`\x1b[1;31m`),
+/// * `DEBUG` — cyjan (`\x1b[36m`),
+/// * `TRACE` — magenta (`\x1b[35m`).
+pub fn level_ansi_color(level: Level) -> &'static str {
+    match level {
+        Level::INFO => "\x1b[32m",
+        Level::WARN => "\x1b[33m",
+        Level::ERROR => "\x1b[1;31m",
+        Level::DEBUG => "\x1b[36m",
+        Level::TRACE => "\x1b[35m",
+    }
+}
+
+const ANSI_DIM: &str = "\x1b[2m";
+const ANSI_BOLD: &str = "\x1b[1m";
+const ANSI_RESET: &str = "\x1b[0m";
+
+/// Zbiera komunikat główny (`message`) oraz pozostałe pola strukturalne zdarzenia `tracing`.
+#[derive(Default)]
+struct EventFieldCollector {
+    message: Option<String>,
+    fields: Vec<(String, String)>,
+}
+
+impl Visit for EventFieldCollector {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        if field.name() == "message" {
+            self.message = Some(value.to_string());
+        } else {
+            self.fields
+                .push((field.name().to_string(), value.to_string()));
+        }
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        let rendered = format!("{value:?}");
+        if field.name() == "message" {
+            self.message = Some(rendered);
+        } else {
+            self.fields.push((field.name().to_string(), rendered));
+        }
+    }
+}
+
+/// Formatter zdarzeń `tracing` kolorujący etykietę poziomu, treść komunikatu oraz wartości pól
+/// zgodnie z poziomem logu (`INFO` zielony, `WARN` żółty, `ERROR` czerwony, `DEBUG` cyjan, `TRACE` magenta).
+///
+/// Gdy warstwa ma ustawione `.with_ansi(false)`, zapisuje czysty tekst bez sekwencji ANSI.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ColoredLogFormatter;
+
+impl<S, N> FormatEvent<S, N> for ColoredLogFormatter
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &Event<'_>,
+    ) -> fmt::Result {
+        let meta = event.metadata();
+        let level = *meta.level();
+        let ansi = writer.has_ansi_escapes();
+        let color = level_ansi_color(level);
+        let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true);
+
+        if ansi {
+            write!(
+                writer,
+                "{ANSI_DIM}{timestamp}{ANSI_RESET} {color}{level:>5}{ANSI_RESET} "
+            )?;
+        } else {
+            write!(writer, "{timestamp} {level:>5} ")?;
+        }
+
+        if let Some(scope) = ctx.event_scope() {
+            let mut wrote_span = false;
+            for span in scope.from_root() {
+                if wrote_span {
+                    write!(writer, ":")?;
+                }
+                if ansi {
+                    write!(writer, "{ANSI_BOLD}{}{ANSI_RESET}", span.name())?;
+                } else {
+                    write!(writer, "{}", span.name())?;
+                }
+                let ext = span.extensions();
+                if let Some(fields) = ext.get::<FormattedFields<N>>() {
+                    if !fields.is_empty() {
+                        write!(writer, "{{{fields}}}")?;
+                    }
+                }
+                wrote_span = true;
+            }
+            if wrote_span {
+                write!(writer, ": ")?;
+            }
+        }
+
+        if ansi {
+            write!(writer, "{ANSI_DIM}{}:{ANSI_RESET}", meta.target())?;
+        } else {
+            write!(writer, "{}:", meta.target())?;
+        }
+
+        let mut collector = EventFieldCollector::default();
+        event.record(&mut collector);
+
+        if let Some(message) = collector.message {
+            if ansi {
+                write!(writer, " {color}{message}{ANSI_RESET}")?;
+            } else {
+                write!(writer, " {message}")?;
+            }
+        }
+
+        for (key, value) in collector.fields {
+            if ansi {
+                write!(
+                    writer,
+                    " {ANSI_DIM}{key}={ANSI_RESET}{color}{value}{ANSI_RESET}"
+                )?;
+            } else {
+                write!(writer, " {key}={value}")?;
+            }
+        }
+
+        writeln!(writer)
+    }
+}
+
+/// Parsuje opcjonalną flagę logiczną ze środowiska, używając `default` dla pustej/brakującej wartości.
+fn parse_bool_flag(raw: Option<&str>, default: bool) -> bool {
+    match raw.map(str::trim).filter(|v| !v.is_empty()) {
+        Some(v) if default => !matches!(v.to_ascii_lowercase().as_str(), "false" | "0" | "no"),
+        Some(v) => matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"),
+        None => default,
+    }
+}
+
+/// Ustawienia logowania (`LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_FILES`, `LOG_COLOR`, `LOG_FILE_COLOR`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogConfig {
     /// Czy zapisywać logi również do plików (`LOG_TO_FILE`, domyślnie `false`).
@@ -50,14 +204,24 @@ pub struct LogConfig {
     pub dir: String,
     /// Maksymalna liczba przechowywanych plików dziennych (`None` = bez limitu przy `0`).
     pub max_files: Option<usize>,
+    /// Czy kolorować logi na `stdout` kodami ANSI (`LOG_COLOR`, domyślnie `true`).
+    pub color: bool,
+    /// Czy zapisywać kody kolorów ANSI także w plikach `backend.log.*` pod `tail -f` (`LOG_FILE_COLOR`, domyślnie `true`).
+    pub file_color: bool,
 }
 
 impl LogConfig {
     /// Parsuje opcjonalne wartości tekstowe ze środowiska do [`LogConfig`].
-    pub fn parse(to_file: Option<&str>, dir: Option<&str>, max_files: Option<&str>) -> Self {
-        let to_file = to_file
-            .map(str::trim)
-            .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
+    pub fn parse(
+        to_file: Option<&str>,
+        dir: Option<&str>,
+        max_files: Option<&str>,
+        color: Option<&str>,
+        file_color: Option<&str>,
+    ) -> Self {
+        let to_file = parse_bool_flag(to_file, false);
+        let color = parse_bool_flag(color, true);
+        let file_color = parse_bool_flag(file_color, true);
 
         let dir = dir
             .map(str::trim)
@@ -78,15 +242,19 @@ impl LogConfig {
             to_file,
             dir,
             max_files,
+            color,
+            file_color,
         }
     }
 
-    /// Wczytuje konfigurację logowania do pliku ze zmiennych środowiskowych.
+    /// Wczytuje konfigurację logowania ze zmiennych środowiskowych.
     pub fn from_env() -> Self {
         Self::parse(
             env::var("LOG_TO_FILE").ok().as_deref(),
             env::var("LOG_DIR").ok().as_deref(),
             env::var("LOG_MAX_FILES").ok().as_deref(),
+            env::var("LOG_COLOR").ok().as_deref(),
+            env::var("LOG_FILE_COLOR").ok().as_deref(),
         )
     }
 

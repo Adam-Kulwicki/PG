@@ -2,6 +2,7 @@
 //! Warstwa REST API (`/api/v1/...`) – składa routery poszczególnych zasobów.
 pub mod agents;
 pub mod auth;
+pub mod basketball;
 pub mod docs;
 pub mod health;
 pub mod ingest;
@@ -19,6 +20,7 @@ pub fn router() -> Router<AppState> {
         .nest("/auth", auth::router())
         .nest("/users", users::router())
         .nest("/matches", matches::router())
+        .nest("/basketball", basketball::router())
         .nest("/agents", agents::router())
         .nest("/ingest", ingest::router())
         .nest("/predictions", predictions::router())

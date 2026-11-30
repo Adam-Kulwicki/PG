@@ -31,8 +31,11 @@ pub fn router() -> Router<AppState> {
 #[into_params(parameter_in = Query)]
 pub struct MatchFilter {
     /// Dyscyplina: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"` lub `"CS2"` (wielkość liter bez znaczenia).
-    #[param(example = "FOOTBALL")]
+    #[param(example = "BASKETBALL")]
     pub sport: Option<String>,
+    /// Kod rozgrywek (`competitions.external_code`), np. `"NBA"`, `"EUROLEAGUE"`, `"PL"`, `"ATP"` (wielkość liter bez znaczenia).
+    #[param(example = "NBA")]
+    pub competition: Option<String>,
     /// Status meczu: `"SCHEDULED"`, `"LIVE"`, `"FINISHED"`, `"POSTPONED"` lub `"CANCELLED"` (wielkość liter bez znaczenia).
     #[param(example = "SCHEDULED")]
     pub status: Option<String>,
@@ -89,14 +92,17 @@ pub async fn list_matches(
         SELECT 
             m.id,
             c.sport,
+            c.external_code AS competition_code,
             c.name AS competition_name,
             m.season,
             m.match_date,
             m.status,
             m.home_participant_id,
             p_home.name AS home_name,
+            p_home.short_code AS home_short_code,
             m.away_participant_id,
             p_away.name AS away_name,
+            p_away.short_code AS away_short_code,
             m.home_score,
             m.away_score,
             m.winner,
@@ -110,15 +116,17 @@ pub async fn list_matches(
         JOIN participants p_away ON m.away_participant_id = p_away.id
         LEFT JOIN match_odds o ON o.match_id = m.id AND o.bookmaker = 'MARKET_AVG'
         WHERE ($1::VARCHAR IS NULL OR c.sport = UPPER($1))
-          AND ($2::VARCHAR IS NULL OR m.status = UPPER($2))
-          AND ($3::VARCHAR IS NULL OR m.season = $3)
-          AND ($4::TIMESTAMPTZ IS NULL OR m.match_date >= $4)
-          AND ($5::TIMESTAMPTZ IS NULL OR m.match_date <= $5)
+          AND ($2::VARCHAR IS NULL OR UPPER(c.external_code) = UPPER($2))
+          AND ($3::VARCHAR IS NULL OR m.status = UPPER($3))
+          AND ($4::VARCHAR IS NULL OR m.season = $4)
+          AND ($5::TIMESTAMPTZ IS NULL OR m.match_date >= $5)
+          AND ($6::TIMESTAMPTZ IS NULL OR m.match_date <= $6)
         ORDER BY m.match_date ASC, m.id ASC
-        LIMIT $6 OFFSET $7
+        LIMIT $7 OFFSET $8
         "#,
     )
     .bind(filter.sport)
+    .bind(filter.competition)
     .bind(filter.status)
     .bind(filter.season)
     .bind(filter.date_from)
@@ -158,14 +166,17 @@ pub async fn get_match_by_id(
         SELECT 
             m.id,
             c.sport,
+            c.external_code AS competition_code,
             c.name AS competition_name,
             m.season,
             m.match_date,
             m.status,
             m.home_participant_id,
             p_home.name AS home_name,
+            p_home.short_code AS home_short_code,
             m.away_participant_id,
             p_away.name AS away_name,
+            p_away.short_code AS away_short_code,
             m.home_score,
             m.away_score,
             m.winner,

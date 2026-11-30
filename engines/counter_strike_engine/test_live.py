@@ -3,10 +3,13 @@
 import csv
 import json
 import unittest
+from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from . import predict
 from .elo import EloParameters
@@ -169,6 +172,68 @@ class PredictionTests(unittest.TestCase):
             fetch.return_value = {**anchor, "sport": "TENNIS"}
             with self.assertRaises(ValueError):
                 verify_match_identity(model, "http://pg.test")
+
+
+class PublishTests(unittest.TestCase):
+    def test_posts_probabilities_in_pg_order_and_skips_started_matches(self):
+        generated_at = datetime.now(timezone.utc) - HOUR
+        model = ModelState(CONFIGURATION, ratings={"11": (1600, generated_at)}, as_of=generated_at)
+        expired, upcoming = predict_matches(model, [
+            match_payload(1, generated_at + HOUR / 2),
+            match_payload(2, generated_at + 2 * HOUR, home=13, away=11),
+        ], generated_at)
+
+        with patch.object(predict, "urlopen") as post:
+            post.return_value.__enter__.return_value.status = 201
+            self.assertEqual(predict.publish_predictions("http://pg.test/", [expired, upcoming]), (1, 1))
+
+        post.assert_called_once()
+        request = post.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.full_url, "http://pg.test/api/v1/predictions")
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertLess(upcoming.probability_a, 0.5)
+        self.assertEqual(json.loads(request.data), {
+            "match_id": 2,
+            "model_name": "Elo_CS2",
+            "model_version": "1.0",
+            "prob_home": upcoming.probability_a,
+            "prob_draw": 0.0,
+            "prob_away": upcoming.probability_b,
+        })
+
+    def test_reports_failed_match_and_previously_confirmed_posts(self):
+        generated_at = datetime.now(timezone.utc)
+        model = ModelState(CONFIGURATION, as_of=generated_at)
+        predictions = predict_matches(model, [
+            match_payload(1, generated_at + HOUR),
+            match_payload(2, generated_at + HOUR),
+            match_payload(3, generated_at + HOUR),
+        ], generated_at)
+        with patch.object(predict, "urlopen") as post:
+            accepted = post.return_value
+            accepted.__enter__.return_value.status = 201
+            post.side_effect = [accepted, HTTPError("http://pg.test", 404, "Not Found", None, None)]
+            with self.assertRaisesRegex(OSError, r"meczu 2.*wcześniej 1 prognoz.*404"):
+                predict.publish_predictions("http://pg.test", predictions)
+            self.assertEqual(post.call_count, 2)
+
+    def test_cli_requires_explicit_publish_flag(self):
+        now = datetime.now(timezone.utc)
+        model = ModelState(CONFIGURATION, as_of=now - HOUR)
+        fixtures = [match_payload(1, now + HOUR)]
+        with patch.object(predict, "load_model_state", return_value=model), \
+                patch.object(predict, "verify_match_identity"), \
+                patch.object(predict, "fetch_matches", return_value=fixtures), \
+                patch.object(predict, "publish_predictions", return_value=(1, 0)) as publish, \
+                redirect_stdout(StringIO()):
+            with patch("sys.argv", ["predict"]):
+                predict.main()
+            publish.assert_not_called()
+            with patch("sys.argv", ["predict", "--publish"]):
+                predict.main()
+            publish.assert_called_once()
+            self.assertEqual(publish.call_args.args[1][0].match_id, 1)
 
 
 if __name__ == "__main__":

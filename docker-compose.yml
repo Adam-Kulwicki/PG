@@ -38,5 +38,12 @@ services:
       - ./logs:/app/logs
       - ./data:/app/data
 
+  frontend:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+
 volumes:
   pgdata:

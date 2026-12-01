@@ -2,6 +2,8 @@ import time
 import pandas as pd
 import numpy as np
 from nba_api.stats.endpoints import teamgamelogs, leaguedashplayerstats
+import json
+from pathlib import Path
 
 BASE_SIM_COLS = [
     "OFF_RATING",
@@ -51,6 +53,9 @@ def fetch_nba_info(
                 if base_df.empty or adv_df.empty:
                     continue
 
+                # Wymuszenie prawdiłowego parsonwania game_id
+                base_df["GAME_ID"] = base_df["GAME_ID"].astype(str)
+                adv_df["GAME_ID"] = adv_df["GAME_ID"].astype(str)
                 # Łączymy wszystkie cechy do jednej tabeli wybierając tylko
                 # pożądane (z adv_cols)
                 merged = pd.merge(
@@ -110,31 +115,40 @@ def calculate_missing_penalty(
     team_abbr: str,
     missing_players: list[str] | None,
 ) -> tuple[float, float]:
-    # Wylicza korektę (off_penalty, def_penalty) za brakujących zawodników.
-    if players_df is None or not missing_players:
+    if players_df is None or players_df.empty or not missing_players:
         return 0.0, 0.0
+
+    rot_players = players_df[(players_df["GP"] >= 5) & (players_df["MIN"] >= 12.0)]
+    if rot_players.empty:
+        league_off, league_def = 114.0, 114.0
+    else:
+        league_off = float(rot_players["OFF_RATING"].median())
+        league_def = float(rot_players["DEF_RATING"].median())
 
     team_roster = players_df[players_df["TEAM_ABBREVIATION"] == team_abbr.upper()]
-    out_df = team_roster[team_roster["PLAYER_NAME"].isin(missing_players)]
+    out_df = team_roster[team_roster["PLAYER_NAME"].isin(missing_players)].copy()
     if out_df.empty:
         return 0.0, 0.0
-    # Brak zawodnika jest oparty na PIE czyli Player Impact Estimate
-    # Gdy gwiazda odpada (ok 0.18 PIE) wproawdzamy za niego srednia wartosc
-    # ligowa czyli 0.10. Jeżeli wchodzi ktos ta wartość jest poniżej czyli wypadł
-    # rezerwowy albo słaby zawodnik jego brak nie osłabia drużyny (kara = 0)
-    # Całość skalujemy do przez 240 bo 5 * 48 (12 minut jedna kwarta).
-    # Całość skalujemy potem do realny punktów na 100 posiadań
-    # Dodatkowo ograniczamy PIE do maksymalnego 0.4 które jest i tak nie możliwym wynikiem
-    impact_loss = (
-        (out_df["PIE"].clip(upper=0.4) - 0.10).clip(lower=0)
-        * out_df["MIN_SHARE"]
-        * 250.0
-    ).sum()
 
-    # A następnie rozbijamy na znaczenie w ofensywie i defensywie
-    off_penalty = -float(impact_loss * 0.6)
-    def_penalty = float(impact_loss * 0.4)
-    return off_penalty, def_penalty
+    valid_mask = (out_df["GP"] >= 3) & (out_df["MIN"] >= 10.0)
+    out_df = out_df[valid_mask]
+    if out_df.empty:
+        return 0.0, 0.0
+
+    off_diff = (out_df["OFF_RATING"] - league_off).clip(lower=0.0, upper=15.0)
+    def_diff = (league_def - out_df["DEF_RATING"]).clip(lower=0.0, upper=15.0)
+
+    raw_off_loss = (off_diff * (out_df["MIN"] / 48.0) * 0.65).sum()
+    raw_def_loss = (def_diff * (out_df["MIN"] / 48.0) * 0.65).sum()
+
+    off_loss = (
+        raw_off_loss if raw_off_loss <= 5.0 else 5.0 + np.sqrt(raw_off_loss - 5.0) * 1.5
+    )
+    def_loss = (
+        raw_def_loss if raw_def_loss <= 5.0 else 5.0 + np.sqrt(raw_def_loss - 5.0) * 1.5
+    )
+
+    return -float(off_loss), float(def_loss)
 
 
 def add_elo_ratings(
@@ -208,19 +222,69 @@ def update_elo_single_game(
     return elo
 
 
+def sync_elo(
+    finished_games: pd.DataFrame,
+    elo_path: str = "models/current_elo.json",
+) -> dict[str, float]:
+    # Wczytujemy plik z obecnymi elo i uzupełniamy go o zakończone mecze
+    path = Path(elo_path)
+    state = json.loads(path.read_text(encoding="utf-8"))
+
+    ratings: dict[str, float] = state["ratings"]
+
+    # Z uwagi na to jak zapisane są mecze w NBA (str z wiodącymi zerami) musimy się uchronić przed ich stratą
+    processed_ids = {str(gid).zfill(10) for gid in state.get("processed_game_ids", [])}
+    last_season = state.get("last_season")
+
+    finished_games = finished_games.copy()
+    finished_games["GAME_ID"] = finished_games["GAME_ID"].astype(str).str.zfill(10)
+
+    new_games = finished_games[
+        ~finished_games["GAME_ID"].isin(processed_ids)
+    ].sort_values("GAME_DATE")
+
+    if new_games.empty:
+        return ratings
+
+    for row in new_games.itertuples():
+        if last_season and row.SEASON_YEAR != last_season:
+            for team, rating in ratings.items():
+                ratings[team] = 0.75 * rating + 375.0
+        last_season = row.SEASON_YEAR
+
+        ratings = update_elo_single_game(
+            elo=ratings,
+            home_team=row.TEAM_ABBREVIATION_HOME,
+            away_team=row.TEAM_ABBREVIATION_AWAY,
+            home_won=bool(row.PTS_HOME > row.PTS_AWAY),
+        )
+        processed_ids.add(row.GAME_ID)
+
+    state["ratings"] = ratings
+    state["last_season"] = last_season
+    state["processed_game_ids"] = list(processed_ids)
+    path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+
+    return ratings
+
+
 def prepare_training_data(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], dict]:
     # Tworzymy gotowy zbiór treningowy do wytrenowania modelu z kopi DataFrame
     df = df.copy()
 
     # Konwertujemy GAME_DATE na datę i sotujemy do średnich kroczących
-    df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
-    df = df.sort_values(["TEAM_ID", "GAME_DATE"]).reset_index(drop=True)
-
     # Stwierdzamy:
     # - czy drużyna grała u siebie czy na wyjeździe
     # - ile miała dni odpoczynku (max 7 dni bo potem nie ma sensu trzymać większej ilości dni)
     # - czy gra dzień po dniu
+    # Nadal chroniąć się przed utratą informacji z game_id
+    df["GAME_ID"] = df["GAME_ID"].astype(str).str.zfill(10)
+    df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
+    df = df.sort_values(["TEAM_ID", "GAME_DATE"]).reset_index(drop=True)
+
     df["IS_HOME"] = df["MATCHUP"].str.contains("vs.").astype(int)
+    df["IS_PLAYOFFS"] = df["GAME_ID"].str.startswith(("004", "005")).astype(int)
+
     df["DAYS_REST"] = (
         df.groupby("TEAM_ID")["GAME_DATE"].diff().dt.days.fillna(7).clip(upper=7)
     )
@@ -253,7 +317,7 @@ def prepare_training_data(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], di
 
     # Rodzielamy tabelę na statystyki gości i gospodarzy a następnie łączymy po id
     # dzięki temu jeden wiersz to całe info o meczu
-    home_df = df[df["IS_HOME"] == 1][keep_cols]
+    home_df = df[df["IS_HOME"] == 1][keep_cols + ["IS_PLAYOFFS"]]
     away_df = df[df["IS_HOME"] == 0][keep_cols]
 
     games = pd.merge(
@@ -324,8 +388,15 @@ def build_matchup_features(
     # Bierzemy mecze przed datą meczu aby uniknąć wycieku danych
     sub_df = sub_df[sub_df["GAME_DATE"] < target_date].sort_values("GAME_DATE")
 
-    features = {}
-    cov_matrices = {}
+    # Wykrywanie Playoffs/PlayIn po id
+    is_po = int(
+        (target_date.month == 4 and target_date.day >= 12)
+        or target_date.month in (5, 6)
+    )
+    global_cov = np.nan_to_num(df[BASE_SIM_COLS].tail(300).cov().values, nan=0.0)
+
+    features: dict[str, float | int] = {"IS_PLAYOFFS": is_po}
+    cov_matrices: dict[str, np.ndarray] = {}
 
     # Wyliczamy cechy dla gości i gospodarzy
     for team, suffix, missing in [
@@ -333,10 +404,9 @@ def build_matchup_features(
         (away_team.upper(), "AWAY", missing_away),
     ]:
         team_df = sub_df[sub_df["TEAM_ABBREVIATION"] == team]
-        # Żeby mieć średnie korczące z 15 meczy to tyle meczy musi się odbyć
-        if len(team_df) < 15:
+        # Żeby mieć średnie korczące z 5 i 15 meczy to tyle meczy musi się odbyć
+        if len(team_df) < 5:
             raise ValueError(f"Za mało danych historycznych dla drużyny: {team}")
-
         # Liczymy dni przerwy do meczu
         days_rest = int(
             np.clip((target_date - team_df["GAME_DATE"].iloc[-1]).days, 1, 7)
@@ -363,8 +433,9 @@ def build_matchup_features(
             )
         # Uzupełniamy macierze kowariancji potrzebne do metody Monte Carlo (TO-DO)
         # Mnożenie 1e-6 jest po to aby macierz była określona
-        cov = np.nan_to_num(team_df[BASE_SIM_COLS].tail(15).cov().values, nan=0.0)
-        cov_matrices[suffix] = cov + np.eye(len(BASE_SIM_COLS)) * 1e-6
+        team_cov = np.nan_to_num(team_df[BASE_SIM_COLS].tail(15).cov().values, nan=0.0)
+        shrunk_cov = 0.7 * team_cov + 0.3 * global_cov
+        cov_matrices[suffix] = shrunk_cov + np.eye(len(BASE_SIM_COLS)) * 1e-6
 
     # Updatejumy nasze features
     features.update(
@@ -383,47 +454,87 @@ def build_matchup_features(
     return pd.Series(features), cov_matrices
 
 
-# Póki co sprawdzam na jednym sezonie czy wszystko śmiga
+# Zapis danych lokalnych
+def save_local_data(
+    raw_games_df: pd.DataFrame,
+    players_df: pd.DataFrame,
+    games_train_df: pd.DataFrame,
+    feature_cols: list[str],
+    current_elo: dict[str, float],
+    data_dir: str = "data",
+) -> None:
+    out_dir = Path(data_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_games_df.to_parquet(out_dir / "raw_team_logs.parquet", index=False)
+    players_df.to_parquet(out_dir / "player_ratings.parquet", index=False)
+    games_train_df.to_parquet(out_dir / "games_train.parquet", index=False)
+
+    (out_dir / "feature_cols.json").write_text(
+        json.dumps(feature_cols, indent=2), encoding="utf-8"
+    )
+    elo_state = {
+        "last_season": str(games_train_df["SEASON_YEAR"].iloc[-1]),
+        "processed_game_ids": sorted(
+            games_train_df["GAME_ID"].astype(str).str.zfill(10).tolist()
+        ),
+        "ratings": current_elo,
+    }
+    (out_dir / "current_elo.json").write_text(
+        json.dumps(elo_state, indent=2), encoding="utf-8"
+    )
+    print("Zapisano lokalne pliki")
+
+
+# Odczyt danych lokalnych
+def load_local_data(data_dir: str = "data") -> dict:
+    in_dir = Path(data_dir)
+    raw_games_df = pd.read_parquet(in_dir / "raw_team_logs.parquet")
+    raw_games_df["GAME_ID"] = raw_games_df["GAME_ID"].astype(str).str.zfill(10)
+
+    players_df = pd.read_parquet(in_dir / "player_ratings.parquet")
+    games_train_df = pd.read_parquet(in_dir / "games_train.parquet")
+    feature_cols = json.loads(
+        (in_dir / "feature_cols.json").read_text(encoding="utf-8")
+    )
+    elo_state = json.loads((in_dir / "current_elo.json").read_text(encoding="utf-8"))
+
+    return {
+        "raw_games": raw_games_df,
+        "players": players_df,
+        "games_train": games_train_df,
+        "feature_cols": feature_cols,
+        "elo_state": elo_state,
+    }
+
+
 if __name__ == "__main__":
-    df_test = fetch_nba_info(
-        start_year=2025, end_year=2025, season_types=("Regular Season",)
-    )
-    print("Wymiary tabeli:", df_test.shape)
-    print(df_test[["GAME_DATE", "MATCHUP", "PTS", "OFF_RATING", "PACE"]].head())
+    data_path = Path("data/raw_team_logs.parquet")
 
-    df2_test = fetch_player_ratings(season="2026-27")
-    print("Wymiary tabeli: ", df2_test.shape)
-    print(df2_test[["PLAYER_ID", "PLAYER_NAME", "PIE"]].head())
+    if not data_path.exists():
+        df_raw = fetch_nba_info(start_year=2018, end_year=2026)
+        df_players = fetch_player_ratings(season="2026-27")
+        games_df, feature_cols, current_elo = prepare_training_data(df_raw)
+        save_local_data(df_raw, df_players, games_df, feature_cols, current_elo)
+    else:
+        local = load_local_data()
+        df_raw = local["raw_games"]
+        df_players = local["players"]
+        games_df = local["games_train"]
+        feature_cols = local["feature_cols"]
+        current_elo = local["elo_state"]["ratings"]
 
-    games_test, feature_cols, current_elo = prepare_training_data(df_test)
-    print("Wymiary tabeli treningowej:", games_test.shape)
+    print("Wymiary tabeli treningowej:", games_df.shape)
     print("Liczba cech wejściowych (feature_cols):", len(feature_cols))
-    print("Liczba braków (NaN) w zbiorze:", games_test.isna().sum().sum())
-    print("\nTop 5 drużyn wg ELO po sezonie:")
-    print(pd.Series(current_elo).sort_values(ascending=False).head(5).round(1))
+    print("Liczba braków (NaN) w zbiorze:", int(games_df.isna().sum().sum()))
 
-    star = df2_test.sort_values("PIE", ascending=False).iloc[0]
-    off_pen, def_pen = calculate_missing_penalty(
-        players_df=df2_test,
-        team_abbr=star["TEAM_ABBREVIATION"],
-        missing_players=[star["PLAYER_NAME"]],
-    )
-    print(
-        f"Brak gracza: {star['PLAYER_NAME']} ({star['TEAM_ABBREVIATION']}, "
-        f"PIE = {star['PIE']})"
-    )
-
+    # Test zgodności kolumn między treningiem a predykcją:
     feats, covs = build_matchup_features(
-        df=df_test,
+        df=df_raw,
         current_elo=current_elo,
         home_team="NYK",
         away_team="SAS",
-        players_df=df2_test,
-        match_date="2026-06-03",
+        players_df=df_players,
+        match_date="2026-12-02",
     )
-
     assert set(feats.index) == set(feature_cols), "Niezgodność kolumn!"
-    print("\n(NYK vs SAS)")
-    print("Liczba cech:", len(feats), "| Braki (NaN):", int(feats.isna().sum()))
-    print("Macierz kowariancji HOME:", covs["HOME"].shape)
-    print(feats[["ELO_HOME", "ELO_AWAY", "DIFF_ELO", "DIFF_NET_RTG_15"]].round(2))

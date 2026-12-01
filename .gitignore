@@ -31,3 +31,6 @@ data/
 # KODY BAJTOWE PYTHONA
 __pycache__/
 *.py[cod]
+
+# LOKALNE DANE HISTORYCZNE
+engines/basketball_engine/data/

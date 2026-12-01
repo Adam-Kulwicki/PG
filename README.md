@@ -127,7 +127,7 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 ├── engines/                     # Silniki predykcyjne ML i przygotowanie cech
 │   ├── basketball_engine/
 │   │   └── prepare_data.py      # Ekstrakcja statystyk NBA, rolling EWM, Elo i kar za absencje
-│   └── counter_strike_engine/   # Silnik predykcyjny Elo dla CS2 (elo, replay, report, szkic dataloader, README)
+│   └── counter_strike_engine/   # Silnik Elo dla CS2 z modułami core, training, evaluation, runtime i tests
 └── docker-compose.yml           # Orkiestracja bazy PostgreSQL 16 i serwisu backend (wolumeny ./logs, ./data)
 ```
 

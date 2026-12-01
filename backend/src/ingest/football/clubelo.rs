@@ -174,19 +174,32 @@ fn resolve_club_name(slug: Option<&str>, display_name: &str) -> String {
     }
 }
 
-/// Parsuje bieżący ranking wszystkich klubów (`const eloData = [...]`) ze strony głównej `https://clubelo.com/`.
-pub fn parse_clubelo_home_rankings(html: &str) -> AppResult<HashMap<String, (f64, Option<i32>)>> {
+fn is_top5_clubelo_country(country: &str) -> bool {
+    TOP5_LEAGUES
+        .iter()
+        .any(|spec| spec.clubelo_country.eq_ignore_ascii_case(country))
+}
+
+fn is_reserve_or_duplicate_clubelo_slug(slug: &str) -> bool {
+    let lower = slug.to_ascii_lowercase();
+    lower.starts_with("lsapi-") || lower.ends_with("-b") || lower.ends_with("-ii")
+}
+
+/// Parsuje tablicę JS `const eloData = [...]` (Top 50 klubów Europy) ze strony głównej ClubElo.
+fn parse_clubelo_elodata_array(
+    html: &str,
+    rankings: &mut HashMap<String, (f64, Option<i32>)>,
+    authoritative: &mut HashSet<String>,
+) -> AppResult<bool> {
     let marker = "const eloData = [";
-    let start = html
-        .find(marker)
-        .map(|i| i + marker.len())
-        .ok_or_else(|| AppError::ExternalData("ClubElo: brak tablicy eloData".to_string()))?;
+    let Some(start) = html.find(marker).map(|i| i + marker.len()) else {
+        return Ok(false);
+    };
     let rest = &html[start..];
     let end = rest.find("];").ok_or_else(|| {
         AppError::ExternalData("ClubElo: niedomknięta tablica eloData".to_string())
     })?;
 
-    let mut rankings = HashMap::new();
     let mut cursor = &rest[..end];
 
     // Każdy wpis ma format: `['<td ...><small> 1 </small><a href="/Arsenal">Arsenal...</a></td>', '2045', ...]`
@@ -224,8 +237,143 @@ pub fn parse_clubelo_home_rankings(html: &str) -> AppResult<HashMap<String, (f64
             .unwrap_or(club_cell);
         let canonical = resolve_club_name(slug, anchor_body);
         if !canonical.is_empty() {
+            authoritative.insert(canonical.clone());
             rankings.insert(canonical, (elo, rank));
         }
+    }
+
+    Ok(true)
+}
+
+/// Parsuje pojedynczy wiersz z bocznej tabeli krajowej `<table class="ast">` na stronie głównej ClubElo.
+fn parse_clubelo_country_table_row(
+    row: &str,
+    rankings: &mut HashMap<String, (f64, Option<i32>)>,
+    authoritative: &mut HashSet<String>,
+) {
+    // Pierwszy link to flaga kraju (`/ENG`, `/ESP`, `/GER`, `/ITA`, `/FRA`).
+    // Filtrujemy wyłącznie kraje Top 5, żeby uniknąć kolizji nazw z klubami spoza Europy
+    // (np. `Barcelona` z Ekwadoru, `Liverpool` z Urugwaju czy `Everton` z Chile).
+    let Some(country_href_pos) = row.find("href=\"/") else {
+        return;
+    };
+    let after_country_prefix = &row[country_href_pos + 7..];
+    let Some(country_end) = after_country_prefix.find('"') else {
+        return;
+    };
+    let country = after_country_prefix[..country_end].trim();
+    if !is_top5_clubelo_country(country) {
+        return;
+    }
+
+    let after_country_link = &after_country_prefix[country_end + 1..];
+    let Some(club_href_pos) = after_country_link.find("href=\"/") else {
+        return;
+    };
+    let club_slice = &after_country_link[club_href_pos..];
+    let Some(slug) = extract_between(club_slice, "href=\"/", "\"")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+
+    let Some(elo_raw) = extract_between(row, "<td class=\"r\">", "</td>") else {
+        return;
+    };
+    // Tymczasowe ratingi z sufiksem `p` (provisional) odrzucamy przez standardowe parsowanie `f64`.
+    let Ok(elo) = elo_raw.trim().parse::<f64>() else {
+        return;
+    };
+    if !elo.is_finite() {
+        return;
+    }
+
+    let anchor_slice = club_slice
+        .find("</a>")
+        .map(|end| &club_slice[..end])
+        .unwrap_or(club_slice);
+    let display_name = extract_between(anchor_slice, "<span class=\"Ast\">", "</span>")
+        .or_else(|| anchor_slice.find('>').map(|gt| &anchor_slice[gt + 1..]))
+        .unwrap_or_default();
+
+    let canonical = resolve_club_name(Some(slug), display_name);
+    if canonical.is_empty() {
+        return;
+    }
+
+    let rank =
+        extract_between(row, "<small>", "</small>").and_then(|r| r.trim().parse::<i32>().ok());
+    let is_exact_slug =
+        clubelo_slug(&canonical).is_some_and(|expected| expected.eq_ignore_ascii_case(slug));
+
+    if is_exact_slug {
+        if authoritative.insert(canonical.clone()) {
+            rankings.insert(canonical, (elo, rank));
+        }
+        return;
+    }
+
+    // Rezerwy (`-b`, `-ii`) oraz duplikaty `lsapi-*` z niższych lig nie mogą nadpisywać pierwszej drużyny.
+    if authoritative.contains(&canonical) || is_reserve_or_duplicate_clubelo_slug(slug) {
+        return;
+    }
+
+    rankings.entry(canonical).or_insert((elo, rank));
+}
+
+/// Parsuje boczne tabele krajowe `<table class="ast">` (wszystkie aktywne kluby Top 5 krajów, także poza Top 50).
+fn parse_clubelo_country_tables(
+    html: &str,
+    rankings: &mut HashMap<String, (f64, Option<i32>)>,
+    authoritative: &mut HashSet<String>,
+) -> bool {
+    let table_marker = "<table class=\"ast\">";
+    let mut rest = html;
+    let mut found_any_table = false;
+
+    while let Some(table_start) = rest.find(table_marker) {
+        found_any_table = true;
+        let after_open = &rest[table_start + table_marker.len()..];
+        let Some(table_end) = after_open.find("</table>") else {
+            break;
+        };
+        let mut table_cursor = &after_open[..table_end];
+        rest = &after_open[table_end + 8..];
+
+        while let Some(tr_start) = table_cursor.find("<tr") {
+            let after_tr = &table_cursor[tr_start + 3..];
+            let Some(tr_open_end) = after_tr.find('>') else {
+                break;
+            };
+            let after_tr_open = &after_tr[tr_open_end + 1..];
+            let Some(tr_end) = after_tr_open.find("</tr>") else {
+                break;
+            };
+            let row = &after_tr_open[..tr_end];
+            table_cursor = &after_tr_open[tr_end + 5..];
+
+            parse_clubelo_country_table_row(row, rankings, authoritative);
+        }
+    }
+
+    found_any_table
+}
+
+/// Parsuje bieżący ranking klubów ze strony głównej `https://clubelo.com/`:
+/// łączy tablicę `const eloData = [...]` (Top 50 Europy) z tabelami krajowymi `<table class="ast">`
+/// dla krajów Top 5 (`ENG`, `ESP`, `GER`, `ITA`, `FRA`), aby pokryć także drużyny spoza Top 50.
+pub fn parse_clubelo_home_rankings(html: &str) -> AppResult<HashMap<String, (f64, Option<i32>)>> {
+    let mut rankings = HashMap::new();
+    let mut authoritative = HashSet::new();
+
+    let has_elodata = parse_clubelo_elodata_array(html, &mut rankings, &mut authoritative)?;
+    let has_country_tables = parse_clubelo_country_tables(html, &mut rankings, &mut authoritative);
+
+    if !has_elodata && !has_country_tables {
+        return Err(AppError::ExternalData(
+            "ClubElo: brak tablicy eloData oraz tabel krajowych".to_string(),
+        ));
     }
 
     Ok(rankings)

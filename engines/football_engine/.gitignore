@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+data/*.csv
+data/*.json
+train_production.py
+runs_v7
+test_v7_smoke.py

@@ -3,14 +3,15 @@
 
 import argparse
 import csv
-from bisect import insort
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from math import isfinite
+from datetime import datetime
+from itertools import takewhile
 from pathlib import Path
 from typing import Optional
 
-from .elo import INITIAL_RATING, decay_rating, form_rating_bonus, update_ratings, win_probability
+from ..core.elo import EloParameters
+from ..core.model import ModelConfiguration, ModelState
 
 
 MATCH_COLUMNS = {
@@ -18,6 +19,7 @@ MATCH_COLUMNS = {
     "team_a_id", "team_b_id", "winner_team_id",
 }
 MAP_SCORE_COLUMNS = ("maps_won_a", "maps_won_b")
+MatchEvent = tuple[datetime, bool, dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -32,7 +34,7 @@ class Prediction:
     probability_a: float
 
 
-def read_events(path: Path) -> list[tuple[datetime, bool, dict[str, str]]]:
+def read_events(path: Path) -> list[MatchEvent]:
     """Wczytuje osobne zdarzenia rozpoczęcia meczu i dostępności wyniku."""
     events = [] 
     seen_match_ids = set() 
@@ -49,39 +51,38 @@ def read_events(path: Path) -> list[tuple[datetime, bool, dict[str, str]]]:
                     raise ValueError("Brakuje wartości w jednej z wymaganych kolumn")
                 if match["match_id"] in seen_match_ids:
                     raise ValueError(f"Powtórzony identyfikator meczu {match['match_id']}")
-                teams = {match["team_a_id"], match["team_b_id"]}
-                if len(teams) != 2 or match["winner_team_id"] not in teams:
-                    raise ValueError("Mecz wymaga dwóch drużyn i zwycięzcy z tej pary")
-
-                starts_at = datetime.fromisoformat(match["starts_at"].replace("Z", "+00:00"))
-                result_at = datetime.fromisoformat(match["result_available_at"].replace("Z", "+00:00"))
-                if starts_at.tzinfo is None or result_at.tzinfo is None:
-                    raise ValueError("Czasy muszą zawierać strefę czasową")
-                if result_at <= starts_at:
-                    raise ValueError("Wynik musi być dostępny po starcie meczu")
+                start, result = match_events(match)
             except ValueError as error:
                 raise ValueError(f"{path}, wiersz {reader.line_num}. {error}") from error
 
             seen_match_ids.add(match["match_id"])
             for column in MAP_SCORE_COLUMNS:
                 match[column] = (row.get(column) or "").strip()
-            events.append((starts_at, False, match))
-            events.append((result_at, True, match))
+            if row.get("result_time_source"):
+                match["result_time_source"] = row["result_time_source"]
+            events.extend((start, result))
 
+    return sort_events(events)
+
+
+def match_events(match: dict[str, str]) -> tuple[MatchEvent, MatchEvent]:
+    """Waliduje chronologię wyniku i tworzy zdarzenia w formacie replay."""
+    teams = {match["team_a_id"], match["team_b_id"]}
+    if len(teams) != 2 or match["winner_team_id"] not in teams:
+        raise ValueError("Mecz wymaga dwóch drużyn i zwycięzcy z tej pary")
+    starts_at = datetime.fromisoformat(match["starts_at"].replace("Z", "+00:00"))
+    result_at = datetime.fromisoformat(match["result_available_at"].replace("Z", "+00:00"))
+    if starts_at.utcoffset() is None or result_at.utcoffset() is None:
+        raise ValueError("Czasy muszą zawierać strefę czasową")
+    if result_at <= starts_at:
+        raise ValueError("Wynik musi być dostępny po starcie meczu")
+    return (starts_at, False, match), (result_at, True, match)
+
+
+def sort_events(events: list[MatchEvent]) -> list[MatchEvent]:
     # Przy tym samym czasie start (False) jest przed wynikiem (True).
     # Prognoza korzysta więc tylko z wyników znanych przed rozpoczęciem meczu.
     return sorted(events, key=lambda event: (event[0], event[1], event[2]["match_id"]))
-
-
-def _rating_at(
-    saved_rating: tuple[float, datetime], at: datetime, half_life_days: Optional[float]
-) -> float:
-    """Oblicza rating na podaną chwilę na podstawie ostatniej zapisanej aktualizacji."""
-    rating, last_result_at = saved_rating
-    if half_life_days is None:
-        return rating
-    idle_days = (at - last_result_at) / timedelta(days=1)
-    return decay_rating(rating, idle_days, half_life_days)
 
 
 def _map_score(match: dict[str, str]) -> Optional[tuple[int, int]]:
@@ -95,84 +96,89 @@ def _map_score(match: dict[str, str]) -> Optional[tuple[int, int]]:
         raise ValueError("Wynik map wymaga dwóch liczb całkowitych") from error
 
 
+def apply_events(
+    events: list[MatchEvent],
+    model: ModelState,
+    publish: Optional[Callable[[Prediction], None]] = None,
+    prediction_from: Optional[datetime] = None,
+) -> None:
+    """Przetwarza wyniki i opcjonalnie przekazuje prognozy z chwili startu."""
+    for at, result_available, match in events:
+        match_id = match["match_id"]
+        team_a, team_b = match["team_a_id"], match["team_b_id"]
+        winner = match["winner_team_id"]
+
+        if result_available:
+            try:
+                map_score = _map_score(match) if model.configuration.score_margin else None
+                model.record_result(match_id, team_a, team_b, winner == team_a, at, map_score)
+            except ValueError as error:
+                raise ValueError(f"Mecz {match_id}. {error}") from error
+            continue
+
+        should_publish = publish is not None and (prediction_from is None or at >= prediction_from)
+        if should_publish or model.configuration.form_window:
+            probability = model.probability(
+                team_a, team_b, at, match_id=match_id, apply_form=should_publish
+            )
+            if should_publish:
+                publish(Prediction(match_id, at, team_a, team_b, winner, probability))
+
+
+def build_model_state(
+    events: list[MatchEvent], configuration: ModelConfiguration, as_of: datetime
+) -> ModelState:
+    """Buduje stan z wyników dostępnych ściśle przed granicą treningu."""
+    if as_of.utcoffset() is None:
+        raise ValueError("Granica treningu musi zawierać strefę czasową")
+
+    model = ModelState(configuration)
+    past_events = list(takewhile(lambda event: event[0] < as_of, events))
+    apply_events(past_events, model)
+    model.as_of = as_of
+    model.result_history = {
+        match["match_id"]: match for _, is_result, match in past_events if is_result
+    }
+
+    # Kilka ostatnich wyników pomaga wykryć zmianę identyfikatorów bazy PG.
+    anchor_ids = set(list(model.processed_results)[-3:])
+    model.identity_matches = [
+        {
+            "match_id": match["match_id"],
+            "starts_at": at.isoformat(),
+            "team_a_id": match["team_a_id"],
+            "team_b_id": match["team_b_id"],
+        }
+        for at, result_available, match in past_events
+        if not result_available and match["match_id"] in anchor_ids
+    ]
+    return model
+
+
 def replay_events(
-    events: list[tuple[datetime, bool, dict[str, str]]],
+    events: list[MatchEvent],
     half_life_days: Optional[float] = None,
     *,
     score_margin: bool = False,
     form_window: int = 0,
+    parameters: EloParameters = EloParameters(),
+    prediction_from: Optional[datetime] = None,
+    on_prediction: Optional[Callable[[Prediction], None]] = None,
 ) -> tuple[list[Prediction], dict[str, float]]:
-    """Zwraca prognozy z chronologicznych zdarzeń i ranking na koniec odtworzenia."""
-    if half_life_days is not None and (not isfinite(half_life_days) or half_life_days <= 0):
-        raise ValueError("Okres półtrwania musi być dodatnią, skończoną liczbą dni")
-    if form_window < 0:
-        raise ValueError("Okno formy musi być nieujemną liczbą meczów")
+    """Odtwarza zdarzenia i zwraca prognozy oraz ranking końcowy."""
+    if prediction_from is not None and prediction_from.tzinfo is None:
+        raise ValueError("Początek prognoz musi zawierać strefę czasową")
 
-    ratings: dict[str, tuple[float, datetime]] = {}
+    model = ModelState(ModelConfiguration(parameters, half_life_days, score_margin, form_window))
     predictions: list[Prediction] = []
-    # Oczekiwanie z chwili startu czeka na wynik tej samej serii.
-    pre_match_expectations: dict[str, tuple[datetime, float]] = {}
-    recent_form: dict[str, list[tuple[datetime, str, float]]] = {}
-    for at, result_available, match in events:
-        match_id = match["match_id"]
-        team_a, team_b = match["team_a_id"], match["team_b_id"]
-        rating_a = _rating_at(ratings.get(team_a, (INITIAL_RATING, at)), at, half_life_days)
-        rating_b = _rating_at(ratings.get(team_b, (INITIAL_RATING, at)), at, half_life_days)
-        winner = match["winner_team_id"]
-
-        if result_available:
-            # Dopiero dostępny wynik zapisuje nowe ratingi i rozpoczyna kolejny okres przerwy.
-            team_a_won = winner == team_a
-            try:
-                map_score = _map_score(match) if score_margin else None
-                updated_a, updated_b = update_ratings(
-                    rating_a, rating_b, team_a_won, map_score=map_score
-                )
-            except ValueError as error:
-                raise ValueError(f"Mecz {match_id}. {error}") from error
-            ratings[team_a] = (updated_a, at)
-            ratings[team_b] = (updated_b, at)
-
-            if form_window:
-                starts_at, expected = pre_match_expectations.pop(match_id)
-                residual = float(team_a_won) - expected
-                for team, adjustment in ((team_a, residual), (team_b, -residual)):
-                    history = recent_form.setdefault(team, [])
-                    # Opóźniony wynik trafia do okna według chwili rozpoczęcia meczu.
-                    insort(history, (starts_at, match_id, adjustment))
-                    if len(history) > form_window:
-                        history.pop(0)
-        else:
-            probability_a = win_probability(rating_a, rating_b)
-            if form_window:
-                pre_match_expectations[match_id] = (at, probability_a)
-                form_a = form_rating_bonus(
-                    (residual for _, _, residual in recent_form.get(team_a, [])), form_window
-                )
-                form_b = form_rating_bonus(
-                    (residual for _, _, residual in recent_form.get(team_b, [])), form_window
-                )
-                probability_a = win_probability(rating_a + form_a, rating_b + form_b)
-
-            predictions.append(
-                Prediction(
-                    match_id=match_id,
-                    predicted_at=at,
-                    team_a_id=team_a,
-                    team_b_id=team_b,
-                    winner_team_id=winner,
-                    probability_a=probability_a,
-                )
-            )
+    publish = predictions.append if on_prediction is None else on_prediction
+    apply_events(events, model, publish, prediction_from)
 
     if not events:
         return predictions, {}
-    # Porównujemy wszystkie drużyny na tę samą chwilę w symulacji.
+    # Porównujemy drużyny na tę samą chwilę, zachowując surowe ratingi w stanie.
     last_event_at = events[-1][0]
-    final_ratings = {
-        team: _rating_at(saved, last_event_at, half_life_days) for team, saved in ratings.items()
-    }
-    return predictions, final_ratings
+    return predictions, {team: model.rating_at(team, last_event_at) for team in model.ratings}
 
 
 def replay(
@@ -181,10 +187,12 @@ def replay(
     *,
     score_margin: bool = False,
     form_window: int = 0,
+    parameters: EloParameters = EloParameters(),
 ) -> None:
     """Pokazuje prognozy przedmeczowe, rzeczywiste wyniki i końcowe ratingi."""
     predictions, final_ratings = replay_events(
-        read_events(path), half_life_days, score_margin=score_margin, form_window=form_window
+        read_events(path), half_life_days,
+        score_margin=score_margin, form_window=form_window, parameters=parameters,
     )
     for prediction in predictions:
         probability_a = prediction.probability_a

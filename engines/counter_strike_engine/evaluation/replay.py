@@ -10,8 +10,8 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Optional
 
-from .elo import EloParameters
-from .model import ModelConfiguration, ModelState
+from ..core.elo import EloParameters
+from ..core.model import ModelConfiguration, ModelState
 
 
 MATCH_COLUMNS = {

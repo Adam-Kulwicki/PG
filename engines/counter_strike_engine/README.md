@@ -19,22 +19,60 @@ Silnik predykcyjny meczów Counter-Strike 2 oparty na systemie rankingowym Elo. 
 
 ## Struktura modułu
 
+```text
+counter_strike_engine/
+├── __init__.py
+├── README.md
+├── dataloader.py
+├── data/
+├── core/
+│   ├── __init__.py
+│   ├── elo.py
+│   └── model.py
+├── training/
+│   ├── __init__.py
+│   ├── train.py
+│   └── optimize.py
+├── evaluation/
+│   ├── __init__.py
+│   ├── replay.py
+│   ├── report.py
+│   └── monitor.py
+├── runtime/
+│   ├── __init__.py
+│   ├── agent.py
+│   ├── predict.py
+│   └── update.py
+└── tests/
+    ├── __init__.py
+    ├── test_agent.py
+    ├── test_live.py
+    ├── test_monitor.py
+    ├── test_optimize.py
+    └── test_update.py
+```
+
 | Plik | Opis |
 | --- | --- |
 | `dataloader.py` | Pobieranie i walidacja historii meczów z API backendu PG oraz eksport do CSV. |
-| `elo.py` | Obliczanie prawdopodobieństwa wygranej, aktualizacja ratingów, zanik ratingu i korekta formy. |
-| `model.py` | Wspólny stan Elo oraz operacje na ratingach i formie używane przez replay, trening i predykcje. |
-| `replay.py` | Wczytywanie i walidacja CSV, odtwarzanie historii, generowanie prognoz i końcowego rankingu. |
-| `report.py` | Porównywanie wariantów modelu, obliczanie metryk i eksport raportu CSV. |
-| `optimize.py` | Przeszukiwanie konfiguracji modelu, ocena walidacyjna i testowa, zapis wyników oraz najlepszych hiperparametrów. |
-| `train.py` | Trening Elo z wybranymi parametrami i zapis pełnego stanu do JSON. |
-| `predict.py` | Pobieranie terminarza, obliczanie prawdopodobieństw i kursów bez marży, lokalny eksport oraz opcjonalna publikacja prawdopodobieństw w PG. |
-| `update.py` | Synchronizacja wyników, obsługa korekt i bezpieczny zapis zaktualizowanego stanu. |
-| `agent.py` | Cykliczna aktualizacja, generowanie i archiwizacja prognoz, opcjonalna publikacja przez REST. |
-| `monitor.py` | Archiwum SQLite i raport skuteczności prognoz przedmeczowych. |
-| `test_optimize.py` | Automatyczne testy jednostkowe, integracyjne i regresyjne modelu, metryk oraz procesu optymalizacji. |
-| `test_live.py` | Testy zapisu i odczytu stanu, granic czasowych treningu, prognoz oraz kursów i eksportu. |
-| `test_update.py`, `test_agent.py`, `test_monitor.py` | Testy chronologii aktualizacji, awarii, restartu, archiwum i oceny prognoz. |
+| `core/elo.py` | Obliczanie prawdopodobieństwa wygranej, aktualizacja ratingów, zanik ratingu i korekta formy. |
+| `core/model.py` | Wspólny stan Elo oraz operacje na ratingach i formie używane przez replay, trening i predykcje. |
+| `evaluation/replay.py` | Wczytywanie i walidacja CSV, odtwarzanie historii, generowanie prognoz i końcowego rankingu. |
+| `evaluation/report.py` | Porównywanie wariantów modelu, obliczanie metryk i eksport raportu CSV. |
+| `training/optimize.py` | Przeszukiwanie konfiguracji modelu, ocena walidacyjna i testowa, zapis wyników oraz najlepszych hiperparametrów. |
+| `training/train.py` | Trening Elo z wybranymi parametrami i zapis pełnego stanu do JSON. |
+| `runtime/predict.py` | Pobieranie terminarza, obliczanie prawdopodobieństw i kursów bez marży, lokalny eksport oraz opcjonalna publikacja prawdopodobieństw w PG. |
+| `runtime/update.py` | Synchronizacja wyników, obsługa korekt i bezpieczny zapis zaktualizowanego stanu. |
+| `runtime/agent.py` | Cykliczna aktualizacja, generowanie i archiwizacja prognoz, opcjonalna publikacja przez REST. |
+| `evaluation/monitor.py` | Archiwum SQLite i raport skuteczności prognoz przedmeczowych. |
+| `tests/test_optimize.py` | Automatyczne testy jednostkowe, integracyjne i regresyjne modelu, metryk oraz procesu optymalizacji. |
+| `tests/test_live.py` | Testy zapisu i odczytu stanu, granic czasowych treningu, prognoz oraz kursów i eksportu. |
+| `tests/test_update.py`, `tests/test_agent.py`, `tests/test_monitor.py` | Testy chronologii aktualizacji, awarii, restartu, archiwum i oceny prognoz. |
+
+### Jak moduły współpracują
+
+- **Trening i backtest**. `dataloader.py` zapisuje historię w `data/`. `training/train.py` oraz `training/optimize.py` korzystają z chronologicznego odtwarzania zdarzeń w `evaluation/replay.py` i ze stanu Elo z `core/model.py`. Optymalizator zapisuje wybraną konfigurację w `best_params.json`, a trening tworzy `model_state.json` z ratingami.
+- **Bieżące prognozy**. `runtime/agent.py` najpierw aktualizuje stan przez `runtime/update.py`, potem liczy prognozy przez `runtime/predict.py`. `evaluation/monitor.py` zapisuje je w SQLite i ocenia po rozstrzygnięciu meczów. Opcjonalna publikacja do PG następuje po zapisie w archiwum.
 
 ## Wymagania
 
@@ -55,7 +93,9 @@ Identyfikator meczu musi być unikalny, daty muszą zawierać strefę czasową, 
 
 ## Uruchamianie
 
-Wszystkie poniższe polecenia należy uruchamiać z katalogu `engines/` w repozytorium PG. Dataloader i predict wymagają dostępu do backendu zawierającego mecze CS2. Replay, report, optimize i train działają offline. Testy automatyczne korzystają z własnych danych.
+Poniższe przykłady uruchamiaj z katalogu `engines/` w repozytorium PG. Dataloader i predict wymagają dostępu do backendu zawierającego mecze CS2. Replay, report, optimize i train działają offline. Testy automatyczne korzystają z własnych danych.
+
+Z głównego katalogu PG dodaj `engines.` na początku nazwy modułu i `engines/` na początku ścieżek do danych. Na przykład pomoc agenta wyświetlisz poleceniem `python3 -m engines.counter_strike_engine.runtime.agent --help`.
 
 ### Pobranie historii meczów
 
@@ -82,13 +122,13 @@ Wartość 3 godzin jest założeniem testowym, a nie zmierzonym czasem trwania w
 ### Klasyczne Elo
 
 ```bash
-python3 -m counter_strike_engine.replay counter_strike_engine/data/history_test.csv
+python3 -m counter_strike_engine.evaluation.replay counter_strike_engine/data/history_test.csv
 ```
 
 ### Elo z zanikiem ratingu, przewagą map i formą
 
 ```bash
-python3 -m counter_strike_engine.replay counter_strike_engine/data/history_test.csv \
+python3 -m counter_strike_engine.evaluation.replay counter_strike_engine/data/history_test.csv \
     --half-life-days 90 --score-margin --form-window 5
 ```
 
@@ -97,7 +137,7 @@ Program wyświetla prognozy dla kolejnych meczów, faktycznych zwycięzców i ko
 ### Porównanie modeli i zapis raportu
 
 ```bash
-python3 -m counter_strike_engine.report counter_strike_engine/data/history_test.csv \
+python3 -m counter_strike_engine.evaluation.report counter_strike_engine/data/history_test.csv \
     --test-from 2026-01-01T00:00:00Z \
     --half-life-days 90 --score-margin --form-window 5 \
     --output counter_strike_engine/data/predictions.csv
@@ -118,13 +158,13 @@ Optymalizacja pozwala porównać wartości K-factor, okres półtrwania ratingu,
 Dostępne argumenty aktualnej wersji modułu można wyświetlić poleceniem:
 
 ```bash
-python3 -m counter_strike_engine.optimize --help
+python3 -m counter_strike_engine.training.optimize --help
 ```
 
 Przykładowy przebieg eksperymentu (daty i opcje należy dopasować do posiadanej historii oraz aktualnego interfejsu programu):
 
 ```bash
-python3 -m counter_strike_engine.optimize \
+python3 -m counter_strike_engine.training.optimize \
     counter_strike_engine/data/history_test.csv \
     --validation-from 2025-07-01T00:00:00Z \
     --test-from 2026-01-01T00:00:00Z \
@@ -176,11 +216,11 @@ python3 -m counter_strike_engine.dataloader \
     --output counter_strike_engine/data/history_pg.csv \
     --result-delay-hours 3
 
-python3 -m counter_strike_engine.train counter_strike_engine/data/history_pg.csv \
+python3 -m counter_strike_engine.training.train counter_strike_engine/data/history_pg.csv \
     --best-params counter_strike_engine/data/best_params.json \
     --output counter_strike_engine/data/model_state.json
 
-python3 -m counter_strike_engine.predict \
+python3 -m counter_strike_engine.runtime.predict \
     --api-url http://malinka.adamkulwicki.pl:53000 \
     --model-state counter_strike_engine/data/model_state.json \
     --output counter_strike_engine/data/upcoming_predictions.csv
@@ -197,7 +237,7 @@ W tabeli `*` oznacza drużynę bez historii, dla której model używa ratingu po
 Dodaj `--publish`, aby zapisać prognozy w tej samej instancji PG, z której pobrano terminarz.
 
 ```bash
-python3 -m counter_strike_engine.predict \
+python3 -m counter_strike_engine.runtime.predict \
     --api-url http://malinka.adamkulwicki.pl:53000 \
     --publish
 ```
@@ -207,7 +247,7 @@ Silnik wykonuje [`POST /api/v1/predictions`](../../backend/README_backend.md#pos
 ### Aktualizacja ratingów
 
 ```bash
-python3 -m counter_strike_engine.update \
+python3 -m counter_strike_engine.runtime.update \
     --api-url http://malinka.adamkulwicki.pl:53000
 ```
 
@@ -219,12 +259,12 @@ Stan w wersji 2 zapisuje historię przetworzonych wyników obok ratingów. Przy 
 
 ```bash
 # Jeden cykl z tabelą prognoz w terminalu
-python3 -m counter_strike_engine.agent \
+python3 -m counter_strike_engine.runtime.agent \
     --api-url http://malinka.adamkulwicki.pl:53000 \
     --dry-run --once
 
 # Ciągłe działanie co 300 sekund po zakończeniu poprzedniego cyklu
-python3 -m counter_strike_engine.agent \
+python3 -m counter_strike_engine.runtime.agent \
     --api-url http://malinka.adamkulwicki.pl:53000 \
     --dry-run --interval-seconds 300
 ```
@@ -236,7 +276,7 @@ Opcja `--publish` włącza wysyłkę do PG przez istniejący endpoint REST po lo
 ### Monitoring rzeczywistych prognoz
 
 ```bash
-python3 -m counter_strike_engine.monitor \
+python3 -m counter_strike_engine.evaluation.monitor \
     --api-url http://malinka.adamkulwicki.pl:53000
 ```
 
@@ -250,7 +290,7 @@ PG zwraca bieżący stan meczów i filtruje po dacie startu. Do wydajnego pobier
 
 ## Testy automatyczne
 
-Moduł `test_optimize.py` zawiera 9 metod testowych wykorzystujących bibliotekę `unittest`. Testy korzystają z kontrolowanych, sztucznych danych i tymczasowych plików CSV/JSON; nie wymagają połączenia z API, Dockera ani rzeczywistej historii CS2.
+Moduł `tests/test_optimize.py` zawiera 9 metod testowych wykorzystujących bibliotekę `unittest`. Testy korzystają z kontrolowanych, sztucznych danych i tymczasowych plików CSV/JSON; nie wymagają połączenia z API, Dockera ani rzeczywistej historii CS2.
 
 | Test | Zakres |
 | --- | --- |
@@ -266,20 +306,23 @@ Moduł `test_optimize.py` zawiera 9 metod testowych wykorzystujących bibliotek�
 
 ### Uruchamianie testów
 
-Moduł `test_live.py` uzupełnia testy o chronologię treningu, zgodność z replay, zapis i odczyt stanu Elo, prognozy dla nowych drużyn, obliczanie kursów, eksport, kontrolę ID meczów oraz publikację prawdopodobieństw.
+Moduł `tests/test_live.py` uzupełnia testy o chronologię treningu, zgodność z replay, zapis i odczyt stanu Elo, prognozy dla nowych drużyn, obliczanie kursów, eksport, kontrolę ID meczów oraz publikację prawdopodobieństw.
 
 Testy aktualizacji, agenta i monitoringu sprawdzają m.in. powtórzone, opóźnione i skorygowane wyniki, zachowanie stanu po awarii oraz wybór prognozy przy zmianie daty rozpoczęcia.
 
-Z katalogu `engines/`:
+Z katalogu `engines/` uruchom testy poleceniem
 
 ```bash
-python3 -m unittest \
-    counter_strike_engine.test_optimize counter_strike_engine.test_live \
-    counter_strike_engine.test_update counter_strike_engine.test_agent \
-    counter_strike_engine.test_monitor -v
+python3 -m unittest discover -s counter_strike_engine/tests -t . -v
 ```
 
-`optimize.py` mierzy skuteczność i wybiera hiperparametry na historycznych meczach, natomiast `test_optimize.py` weryfikuje poprawność implementacji. Wyniki skuteczności na rzeczywistych danych podano w dalszych sekcjach, nie są one wynikami testów `unittest`.
+Z głównego katalogu PG użyj polecenia
+
+```bash
+python3 -m unittest discover -s engines/counter_strike_engine/tests -t engines -v
+```
+
+`training/optimize.py` mierzy skuteczność i wybiera hiperparametry na historycznych meczach, natomiast `tests/test_optimize.py` weryfikuje poprawność implementacji. Wyniki skuteczności na rzeczywistych danych podano w dalszych sekcjach, nie są one wynikami testów `unittest`.
 
 ## Ocena skuteczności
 
@@ -313,7 +356,7 @@ Wyniki są wstępne. Nie pozwalają ocenić osobnego wpływu formy i przewagi ma
 
 Po pierwszym backteście przeprowadzono optymalizację hiperparametrów na 588 meczach walidacyjnych. Wybrany wariant oceniono następnie na 2057 meczach z okresu od 1 stycznia do 27 listopada 2026 r. Cały eksport historii zawierał 5832 mecze. Optymalizacja i ocena zajęły 5,45 s w środowisku testowym.
 
-Poniżej przedstawiono wyniki eksperymentu wykonanego przez `optimize.py`, na podstawie zapisanego logu terminala. Dokładna data rozpoczęcia okresu walidacyjnego nie została podana w logu; przykładowe daty w instrukcji uruchamiania nie muszą odpowiadać temu eksperymentowi.
+Poniżej przedstawiono wyniki eksperymentu wykonanego przez `training/optimize.py`, na podstawie zapisanego logu terminala. Dokładna data rozpoczęcia okresu walidacyjnego nie została podana w logu; przykładowe daty w instrukcji uruchamiania nie muszą odpowiadać temu eksperymentowi.
 
 ### Najlepsze konfiguracje na walidacji
 

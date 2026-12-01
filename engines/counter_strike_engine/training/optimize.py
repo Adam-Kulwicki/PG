@@ -12,12 +12,12 @@ from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import Callable, Optional, TextIO
 
-from .elo import EloParameters
-from .replay import Prediction, read_events, replay_events
-from .report import Metrics, ScoreAccumulator
+from ..core.elo import EloParameters
+from ..evaluation.replay import Prediction, read_events, replay_events
+from ..evaluation.report import Metrics, ScoreAccumulator
 
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 PREVIOUS_ANALYSIS_FROM = datetime(2026, 1, 1, tzinfo=timezone.utc)
 PREVIOUS_ANALYSIS_THROUGH = datetime(2026, 11, 27, 11, 41, 8, tzinfo=timezone.utc)
 DEFAULT_GRID = {

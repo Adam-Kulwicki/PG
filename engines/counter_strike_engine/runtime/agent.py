@@ -11,8 +11,8 @@ from math import isfinite
 from pathlib import Path
 from time import sleep
 
-from .model import lock_model
-from .monitor import MONITOR_PATH, archive_cycle, print_report
+from ..core.model import lock_model
+from ..evaluation.monitor import MONITOR_PATH, archive_cycle, print_report
 from .predict import MatchPrediction, _print_table, predict_matches, publish_predictions
 from .update import HISTORY_PATH, MODEL_PATH, refresh_model
 

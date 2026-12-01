@@ -9,11 +9,11 @@ from math import log
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .monitor import archive_cycle, summarize
-from .predict import fair_odds, predict_matches
+from ..evaluation.monitor import archive_cycle, summarize
+from ..runtime.predict import fair_odds, predict_matches
 from .test_live import match_payload
 from .test_update import HOUR, START, finished_match, trained_state
-from .update import reconcile_results
+from ..runtime.update import reconcile_results
 
 
 SOURCE = "http://pg.test"

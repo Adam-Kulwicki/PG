@@ -10,12 +10,12 @@ from math import isfinite
 from pathlib import Path
 from typing import Optional
 
-from .elo import EloParameters
-from .model import ModelConfiguration, ModelState, lock_model, write_atomic
-from .replay import build_model_state, match_events, read_events
+from ..core.elo import EloParameters
+from ..core.model import ModelConfiguration, ModelState, lock_model, write_atomic
+from ..evaluation.replay import build_model_state, match_events, read_events
 
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 STATE_VERSION = 2
 
 

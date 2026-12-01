@@ -8,14 +8,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
-from . import agent, update
-from .model import ModelConfiguration, ModelState
-from .monitor import summarize
-from .replay import build_model_state, read_events
+from ..runtime import agent, update
+from ..core.model import ModelConfiguration, ModelState
+from ..evaluation.monitor import summarize
+from ..evaluation.replay import build_model_state, read_events
 from .test_live import match_payload, write_history
 from .test_update import HOUR, finished_match
-from .train import load_model_state, save_model_state
-from .update import UpdateSummary
+from ..training.train import load_model_state, save_model_state
+from ..runtime.update import UpdateSummary
 
 
 class AgentTests(unittest.TestCase):

@@ -51,25 +51,35 @@ def read_events(path: Path) -> list[MatchEvent]:
                     raise ValueError("Brakuje wartości w jednej z wymaganych kolumn")
                 if match["match_id"] in seen_match_ids:
                     raise ValueError(f"Powtórzony identyfikator meczu {match['match_id']}")
-                teams = {match["team_a_id"], match["team_b_id"]}
-                if len(teams) != 2 or match["winner_team_id"] not in teams:
-                    raise ValueError("Mecz wymaga dwóch drużyn i zwycięzcy z tej pary")
-
-                starts_at = datetime.fromisoformat(match["starts_at"].replace("Z", "+00:00"))
-                result_at = datetime.fromisoformat(match["result_available_at"].replace("Z", "+00:00"))
-                if starts_at.tzinfo is None or result_at.tzinfo is None:
-                    raise ValueError("Czasy muszą zawierać strefę czasową")
-                if result_at <= starts_at:
-                    raise ValueError("Wynik musi być dostępny po starcie meczu")
+                start, result = match_events(match)
             except ValueError as error:
                 raise ValueError(f"{path}, wiersz {reader.line_num}. {error}") from error
 
             seen_match_ids.add(match["match_id"])
             for column in MAP_SCORE_COLUMNS:
                 match[column] = (row.get(column) or "").strip()
-            events.append((starts_at, False, match))
-            events.append((result_at, True, match))
+            if row.get("result_time_source"):
+                match["result_time_source"] = row["result_time_source"]
+            events.extend((start, result))
 
+    return sort_events(events)
+
+
+def match_events(match: dict[str, str]) -> tuple[MatchEvent, MatchEvent]:
+    """Waliduje chronologię wyniku i tworzy zdarzenia w formacie replay."""
+    teams = {match["team_a_id"], match["team_b_id"]}
+    if len(teams) != 2 or match["winner_team_id"] not in teams:
+        raise ValueError("Mecz wymaga dwóch drużyn i zwycięzcy z tej pary")
+    starts_at = datetime.fromisoformat(match["starts_at"].replace("Z", "+00:00"))
+    result_at = datetime.fromisoformat(match["result_available_at"].replace("Z", "+00:00"))
+    if starts_at.utcoffset() is None or result_at.utcoffset() is None:
+        raise ValueError("Czasy muszą zawierać strefę czasową")
+    if result_at <= starts_at:
+        raise ValueError("Wynik musi być dostępny po starcie meczu")
+    return (starts_at, False, match), (result_at, True, match)
+
+
+def sort_events(events: list[MatchEvent]) -> list[MatchEvent]:
     # Przy tym samym czasie start (False) jest przed wynikiem (True).
     # Prognoza korzysta więc tylko z wyników znanych przed rozpoczęciem meczu.
     return sorted(events, key=lambda event: (event[0], event[1], event[2]["match_id"]))
@@ -86,7 +96,7 @@ def _map_score(match: dict[str, str]) -> Optional[tuple[int, int]]:
         raise ValueError("Wynik map wymaga dwóch liczb całkowitych") from error
 
 
-def _run_replay(
+def apply_events(
     events: list[MatchEvent],
     model: ModelState,
     publish: Optional[Callable[[Prediction], None]] = None,
@@ -124,8 +134,11 @@ def build_model_state(
 
     model = ModelState(configuration)
     past_events = list(takewhile(lambda event: event[0] < as_of, events))
-    _run_replay(past_events, model)
+    apply_events(past_events, model)
     model.as_of = as_of
+    model.result_history = {
+        match["match_id"]: match for _, is_result, match in past_events if is_result
+    }
 
     # Kilka ostatnich wyników pomaga wykryć zmianę identyfikatorów bazy PG.
     anchor_ids = set(list(model.processed_results)[-3:])
@@ -159,7 +172,7 @@ def replay_events(
     model = ModelState(ModelConfiguration(parameters, half_life_days, score_margin, form_window))
     predictions: list[Prediction] = []
     publish = predictions.append if on_prediction is None else on_prediction
-    _run_replay(events, model, publish, prediction_from)
+    apply_events(events, model, publish, prediction_from)
 
     if not events:
         return predictions, {}

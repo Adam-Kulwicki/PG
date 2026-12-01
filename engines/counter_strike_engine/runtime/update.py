@@ -8,11 +8,11 @@ from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from pathlib import Path
 
-from .dataloader import CSV_COLUMNS, _history_row, _timestamp, fetch_matches
-from .model import ModelState, lock_model
+from ..dataloader import CSV_COLUMNS, _history_row, _timestamp, fetch_matches
+from ..core.model import ModelState, lock_model
 from .predict import verify_match_identity
-from .replay import MatchEvent, apply_events, build_model_state, match_events, read_events, sort_events
-from .train import DATA_DIR, load_model_state, save_model_state
+from ..evaluation.replay import MatchEvent, apply_events, build_model_state, match_events, read_events, sort_events
+from ..training.train import DATA_DIR, load_model_state, save_model_state
 
 
 MODEL_PATH = DATA_DIR / "model_state.json"

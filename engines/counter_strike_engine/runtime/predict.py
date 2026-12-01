@@ -13,9 +13,9 @@ from typing import Optional, TextIO
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from .dataloader import _timestamp, fetch_match, fetch_matches
-from .model import ModelState, write_atomic
-from .train import load_model_state
+from ..dataloader import _timestamp, fetch_match, fetch_matches
+from ..core.model import ModelState, write_atomic
+from ..training.train import load_model_state
 
 
 MODEL_NAME = "Elo_CS2"
@@ -237,7 +237,7 @@ def main() -> None:
     parser.add_argument(
         "--model-state",
         type=Path,
-        default=Path(__file__).resolve().parent / "data/model_state.json",
+        default=Path(__file__).resolve().parents[1] / "data/model_state.json",
         help="Plik stanu zapisany przez train",
     )
     parser.add_argument("--output", type=Path, help="Opcjonalny plik z prognozami (.csv lub .json)")

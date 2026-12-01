@@ -7,12 +7,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from . import update
-from .model import ModelConfiguration, lock_model
-from .replay import build_model_state, match_events, read_events, sort_events
+from ..runtime import update
+from ..core.model import ModelConfiguration, lock_model
+from ..evaluation.replay import build_model_state, match_events, read_events, sort_events
 from .test_live import match_payload, write_history
-from .train import load_model_state, save_model_state
-from .update import reconcile_results, refresh_model
+from ..training.train import load_model_state, save_model_state
+from ..runtime.update import reconcile_results, refresh_model
 
 
 START = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)

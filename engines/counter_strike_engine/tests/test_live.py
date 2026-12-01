@@ -11,12 +11,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from . import predict
-from .elo import EloParameters
-from .model import ModelConfiguration, ModelState
-from .predict import fair_odds, predict_matches, verify_match_identity, write_predictions
-from .replay import build_model_state, read_events, replay_events
-from .train import load_model_state, save_model_state, train
+from ..runtime import predict
+from ..core.elo import EloParameters
+from ..core.model import ModelConfiguration, ModelState
+from ..runtime.predict import fair_odds, predict_matches, verify_match_identity, write_predictions
+from ..evaluation.replay import build_model_state, read_events, replay_events
+from ..training.train import load_model_state, save_model_state, train
 
 
 AS_OF = datetime(2026, 1, 3, 12, tzinfo=timezone.utc)

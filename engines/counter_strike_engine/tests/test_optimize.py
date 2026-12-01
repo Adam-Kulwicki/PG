@@ -12,9 +12,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .elo import EloParameters, decay_rating, form_rating_bonus, update_ratings, win_probability
-from .replay import read_events, replay_events
-from .report import ScoreAccumulator, report
+from ..core.elo import EloParameters, decay_rating, form_rating_bonus, update_ratings, win_probability
+from ..evaluation.replay import read_events, replay_events
+from ..evaluation.report import ScoreAccumulator, report
 
 
 VALIDATION_FROM = "2025-12-31T00:00:00Z"
@@ -130,13 +130,13 @@ class OptimizeTests(unittest.TestCase):
     def run_optimizer(self, validation_from=VALIDATION_FROM, metric="log-loss"):
         return subprocess.run(
             [
-                sys.executable, "-B", "-m", "counter_strike_engine.optimize", str(self.history),
+                sys.executable, "-B", "-m", "counter_strike_engine.training.optimize", str(self.history),
                 "--validation-from", validation_from, "--test-from", TEST_FROM, "--metric", metric,
                 "--k-factors", "16,64", "--half-life-days", "none", "--score-margin-weights", "0",
                 "--form-windows", "0", "--form-elo-weights", "25",
                 "--output", str(self.results_output), "--best-output", str(self.best_output),
             ],
-            cwd=Path(__file__).resolve().parents[1],
+            cwd=Path(__file__).resolve().parents[2],
             capture_output=True, text=True,
         )
 

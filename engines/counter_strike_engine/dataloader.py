@@ -38,13 +38,15 @@ def _matches_url(api_url: str) -> str:
 def fetch_matches(
     api_url: str,
     *,
-    status: str = "FINISHED",
+    status: Optional[str] = "FINISHED",
     date_from: Optional[datetime] = None,
     date_to: Optional[datetime] = None,
 ) -> Iterator[dict]:
     """Pobiera mecze CS2 stronami według statusu i opcjonalnego przedziału UTC."""
     endpoint = _matches_url(api_url)
-    filters = {"sport": "CS2", "status": status, "limit": PAGE_SIZE}
+    filters = {"sport": "CS2", "limit": PAGE_SIZE}
+    if status is not None:
+        filters["status"] = status
     for name, value in (("date_from", date_from), ("date_to", date_to)):
         if value is not None:
             if value.utcoffset() is None:
@@ -89,13 +91,17 @@ def fetch_match(api_url: str, match_id: int) -> dict:
 
 def _timestamp(value: str) -> datetime:
     """Zachowuje tę samą chwilę po przeliczeniu znacznika na UTC."""
+    if not isinstance(value, str):
+        raise ValueError("Znacznik czasu musi być tekstem w formacie ISO 8601")
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         raise ValueError("Czas musi zawierać strefę czasową")
     return parsed.astimezone(timezone.utc)
 
 
-def _history_row(match: dict, result_delay: Optional[timedelta]) -> Optional[tuple]:
+def _history_row(
+    match: dict, result_delay: Optional[timedelta], *, observed_at: Optional[datetime] = None
+) -> Optional[tuple]:
     """Mapuje jeden rekord API na wiersz wejściowy silnika."""
     winner = match.get("winner")
     if match.get("sport") != "CS2" or match.get("status") != "FINISHED":
@@ -116,6 +122,9 @@ def _history_row(match: dict, result_delay: Optional[timedelta]) -> Optional[tup
         if reported_time is not None:
             result_at = _timestamp(reported_time)
             time_source = "reported"
+        elif observed_at is not None:
+            result_at = observed_at
+            time_source = "observed"
         elif result_delay is not None:
             result_at = starts_at + result_delay
             time_source = "estimated"

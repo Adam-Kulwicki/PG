@@ -2,7 +2,12 @@
  * Hooki TanStack Query spięte z warstwą serwisów API B.A.N.K.R.U.T.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   agentsApi,
   healthApi,
@@ -40,6 +45,7 @@ export function useMatches(filter: MatchesQueryFilter) {
     queryKey: ['matches', filter],
     queryFn: () => matchesApi.listMatches(filter),
     staleTime: 20_000,
+    placeholderData: keepPreviousData,
   });
 }
 

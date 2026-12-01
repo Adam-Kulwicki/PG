@@ -73,7 +73,7 @@ export function SportsbookSidebar({
   );
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 pb-4">
       {/* Sekcja 1: Popularne rozgrywki */}
       <div className="panel-border overflow-hidden rounded-2xl bg-surface shadow-sm shadow-canvas-deep/35">
         <div className="flex items-center justify-between border-b border-brand-grape/60 bg-canvas-deep/80 px-3.5 py-2.5">
@@ -81,17 +81,18 @@ export function SportsbookSidebar({
             <Flame className="h-3.5 w-3.5 text-brand-orange" />
             Popularne ligi
           </span>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={onReset}
-              title="Resetuj filtry"
-              className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-medium text-text-secondary hover:text-brand-gold"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Reset
-            </button>
-          )}
+          <button
+            type="button"
+            disabled={!hasActiveFilters}
+            onClick={onReset}
+            title="Resetuj filtry"
+            className={`inline-flex cursor-pointer items-center gap-1 text-[10px] font-medium text-text-secondary transition-opacity hover:text-brand-gold ${
+              hasActiveFilters ? 'opacity-100' : 'pointer-events-none opacity-0'
+            }`}
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
         </div>
 
         <div className="divide-y divide-brand-grape/25 p-1.5">
@@ -308,16 +309,15 @@ export function SportsbookSidebar({
             Tylko mecze z kursami
           </label>
 
-          {hasActiveFilters && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full"
-              onClick={onReset}
-            >
-              Wyczyść wszystkie filtry
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full"
+            disabled={!hasActiveFilters}
+            onClick={onReset}
+          >
+            Wyczyść wszystkie filtry
+          </Button>
         </div>
       </div>
     </div>

@@ -57,11 +57,14 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen flex-col text-accent">
-      <header className="glass-header sticky top-0 z-40 border-b border-brand-grape/55">
-        {/* Cienki pasek gradientowy z pełnej 5-kolorowej palety */}
-        <div className="brand-top-ribbon h-[3px] w-full" />
+      <header className="glass-header sticky top-0 z-40">
+        {/* Stała wysokość 4.25rem w border-box (razem z paskiem 3px i dolną ramką 1px),
+            dzięki czemu 4.25rem + py-5 (1.25rem) zawsze równa się dokładnie 5.5rem przy każdym zoomie/DPR. */}
+        <div className="flex h-[4.25rem] flex-col border-b border-brand-grape/55">
+          {/* Cienki pasek gradientowy z pełnej 5-kolorowej palety */}
+          <div className="brand-top-ribbon h-[3px] w-full shrink-0" />
 
-        <div className="mx-auto flex h-16 max-w-[1560px] items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="mx-auto flex w-full max-w-[1560px] flex-1 items-center justify-between gap-4 px-4 sm:px-6">
           {/* Logo i nawigacja */}
           <div className="flex items-center gap-6">
             <Link to="/" className="group flex items-center gap-2.5">
@@ -258,11 +261,12 @@ export function AppShell({ children }: { children: ReactNode }) {
               )}
             </button>
           </div>
+          </div>
         </div>
 
         {/* Nawigacja mobilna */}
         {isMobileNavOpen && (
-          <nav className="border-t border-brand-grape/50 bg-surface px-4 py-3 md:hidden">
+          <nav className="border-b border-brand-grape/50 bg-surface px-4 py-3 md:hidden">
             <div className="grid grid-cols-2 gap-2">
               {navItems.map((item) => {
                 const Icon = item.icon;

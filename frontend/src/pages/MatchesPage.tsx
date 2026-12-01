@@ -78,6 +78,7 @@ export function MatchesPage() {
     error,
     refetch,
     isFetching,
+    isPlaceholderData,
   } = useMatches(queryFilter);
 
   const { data: myBets } = useMyBets({ limit: 500 }, isAuthenticated);
@@ -146,6 +147,8 @@ export function MatchesPage() {
     setCompetition(nextCompetition);
     setOffset(0);
     setMobileFiltersOpen(false);
+    // Przy zmianie sportu/ligi wracamy na górę listy, aby skrócona strona nie wypchnęła sticky panelu pod nagłówek.
+    window.scrollTo(0, 0);
   };
 
   const resetFilters = () => {
@@ -158,6 +161,7 @@ export function MatchesPage() {
     setSearchText('');
     setOnlyWithOdds(false);
     setOffset(0);
+    window.scrollTo(0, 0);
   };
 
   const sidebarProps = {
@@ -173,20 +177,25 @@ export function MatchesPage() {
     onChangeSeason: (val: string) => {
       setSeason(val);
       setOffset(0);
+      window.scrollTo(0, 0);
     },
     onChangeDateRange: (from: string, to: string) => {
       setDateFrom(from);
       setDateTo(to);
       setOffset(0);
+      window.scrollTo(0, 0);
     },
-    onToggleOnlyWithOdds: setOnlyWithOdds,
+    onToggleOnlyWithOdds: (checked: boolean) => {
+      setOnlyWithOdds(checked);
+      window.scrollTo(0, 0);
+    },
     onReset: resetFilters,
   };
 
   return (
-    <div className="space-y-4">
+    <div>
       {/* Mobilny i tabletowy pasek szybkiego wyboru dyscyplin (< xl) */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1 xl:hidden">
+      <div className="mb-4 flex items-center gap-2 overflow-x-auto pb-1 xl:hidden">
         <Button
           variant="secondary"
           size="sm"
@@ -238,14 +247,14 @@ export function MatchesPage() {
       </div>
 
       {/* Klasyczny 3-kolumnowy układ bukmacherski: Lewy Sidebar | Tablica Kursów | Prawy Kupon */}
-      <div className="flex items-start gap-5">
+      <div className="flex min-h-[calc(100vh-6.75rem)] items-start gap-5">
         {/* KOLUMNA 1: Lewy pasek dyscyplin i popularnych lig (desktop xl+) */}
-        <aside className="sidebar-scroll hidden w-[254px] shrink-0 pb-4 xl:sticky xl:top-[5.25rem] xl:block xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1.5">
+        <aside className="sidebar-scroll hidden w-[254px] shrink-0 xl:sticky xl:top-[5.5rem] xl:block xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1.5">
           <SportsbookSidebar {...sidebarProps} />
         </aside>
 
         {/* KOLUMNA 2: Centralna tablica kursów */}
-        <div className="min-w-0 flex-1 space-y-4">
+        <div className="min-h-[calc(100vh-6.75rem)] min-w-0 flex-1 space-y-4">
           {/* Kompaktowy baner bukmacherski z maskotką BANKRUT */}
           <section className="brand-hero relative overflow-hidden rounded-2xl shadow-lg shadow-canvas-deep/50">
             <div className="brand-top-ribbon h-[2px] w-full" />
@@ -314,6 +323,7 @@ export function MatchesPage() {
                     onClick={() => {
                       setStatus(tab.code);
                       setOffset(0);
+                      window.scrollTo(0, 0);
                     }}
                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                       isActive
@@ -350,54 +360,65 @@ export function MatchesPage() {
           </div>
 
           {/* Grupowane tabele kursów według rozgrywek */}
-          {isLoading ? (
-            <LoadingState label="Pobieranie tablicy kursów..." />
-          ) : isError ? (
-            <EmptyState
-              title="Nie udało się pobrać oferty meczów"
-              description={
-                error instanceof Error
-                  ? error.message
-                  : 'Sprawdź czy serwer backendu odpowiada.'
-              }
-              action={
-                <Button variant="secondary" onClick={() => void refetch()}>
-                  Spróbuj ponownie
-                </Button>
-              }
-            />
-          ) : groupedLeagues.length === 0 ? (
-            <EmptyState
-              title="Brak spotkań dla wybranych filtrów"
-              description="Wybierz inną dyscyplinę, rozgrywki lub przełącz zakładkę statusu (np. Wyniki / Wszystkie)."
-              action={
-                <Button variant="secondary" onClick={resetFilters}>
-                  Wyczyść filtry
-                </Button>
-              }
-            />
-          ) : (
-            <div className="space-y-4">
-              {groupedLeagues.map((group) => (
-                <LeagueOddsGroup
-                  key={group.key}
-                  group={group}
-                  myBetsByMatchId={myBetsByMatchId}
-                />
-              ))}
-              <PaginationControls
-                offset={offset}
-                limit={PAGE_SIZE}
-                hasNextPage={hasNextPage}
-                onChangeOffset={setOffset}
+          <div
+            className={`min-h-[420px] transition-opacity duration-150 ${
+              isPlaceholderData ? 'opacity-60' : 'opacity-100'
+            }`}
+          >
+            {isLoading ? (
+              <LoadingState label="Pobieranie tablicy kursów..." />
+            ) : isError ? (
+              <EmptyState
+                title="Nie udało się pobrać oferty meczów"
+                description={
+                  error instanceof Error
+                    ? error.message
+                    : 'Sprawdź czy serwer backendu odpowiada.'
+                }
+                action={
+                  <Button variant="secondary" onClick={() => void refetch()}>
+                    Spróbuj ponownie
+                  </Button>
+                }
               />
-            </div>
-          )}
+            ) : groupedLeagues.length === 0 ? (
+              <EmptyState
+                title="Brak spotkań dla wybranych filtrów"
+                description="Wybierz inną dyscyplinę, rozgrywki lub przełącz zakładkę statusu (np. Wyniki / Wszystkie)."
+                action={
+                  <Button variant="secondary" onClick={resetFilters}>
+                    Wyczyść filtry
+                  </Button>
+                }
+              />
+            ) : (
+              <div className="space-y-4">
+                {groupedLeagues.map((group) => (
+                  <LeagueOddsGroup
+                    key={group.key}
+                    group={group}
+                    myBetsByMatchId={myBetsByMatchId}
+                  />
+                ))}
+                <PaginationControls
+                  offset={offset}
+                  limit={PAGE_SIZE}
+                  hasNextPage={hasNextPage}
+                  onChangeOffset={(nextOffset) => {
+                    setOffset(nextOffset);
+                    window.scrollTo(0, 0);
+                  }}
+                />
+              </div>
+            )}
+          </div>
         </div>
 
         {/* KOLUMNA 3: Prawy przyklejony Kupon / Moje zakłady (desktop lg+) */}
-        <aside className="sidebar-scroll hidden w-[332px] shrink-0 pb-4 lg:sticky lg:top-[5.25rem] lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 xl:w-[348px]">
-          <BetSlipPanel />
+        <aside className="sidebar-scroll hidden w-[332px] shrink-0 lg:sticky lg:top-[5.5rem] lg:block lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 xl:w-[348px]">
+          <div className="pb-4">
+            <BetSlipPanel />
+          </div>
         </aside>
       </div>
 

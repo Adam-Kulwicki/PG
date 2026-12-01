@@ -14,6 +14,7 @@ Silnik predykcyjny meczów Counter-Strike 2 oparty na systemie rankingowym Elo. 
 - **Raportowanie** – zapis prognoz do CSV oraz wyświetlanie metryk Brier score i log loss w terminalu.
 - **Optymalizacja hiperparametrów** – porównywanie konfiguracji Elo na chronologicznym okresie walidacyjnym, wybór najlepszej konfiguracji i ocena na późniejszym okresie testowym. Wyniki eksperymentu obejmują również accuracy oraz Brier skill score.
 - **Lokalne prognozy nowych meczów** – trening na wynikach znanych przed zadaną chwilą, zapis stanu Elo i odczyt terminarza CS2 z PG. Wyniki prognoz można zapisać jako CSV lub JSON.
+- **Aktualizacja i monitoring** – cykliczna synchronizacja wyników z PG, przyrostowa aktualizacja Elo i ocena prognoz zapisanych przed rzeczywistymi meczami.
 - **Testy automatyczne** – weryfikacja obliczeń Elo, metryk, chronologii, wyboru hiperparametrów i zgodności z wcześniejszym raportowaniem.
 
 ## Struktura modułu
@@ -28,8 +29,12 @@ Silnik predykcyjny meczów Counter-Strike 2 oparty na systemie rankingowym Elo. 
 | `optimize.py` | Przeszukiwanie konfiguracji modelu, ocena walidacyjna i testowa, zapis wyników oraz najlepszych hiperparametrów. |
 | `train.py` | Trening Elo z wybranymi parametrami i zapis pełnego stanu do JSON. |
 | `predict.py` | Pobieranie terminarza, obliczanie prawdopodobieństw i kursów bez marży, lokalny eksport oraz opcjonalna publikacja prawdopodobieństw w PG. |
+| `update.py` | Synchronizacja wyników, obsługa korekt i bezpieczny zapis zaktualizowanego stanu. |
+| `agent.py` | Cykliczna aktualizacja, generowanie i archiwizacja prognoz, opcjonalna publikacja przez REST. |
+| `monitor.py` | Archiwum SQLite i raport skuteczności prognoz przedmeczowych. |
 | `test_optimize.py` | Automatyczne testy jednostkowe, integracyjne i regresyjne modelu, metryk oraz procesu optymalizacji. |
 | `test_live.py` | Testy zapisu i odczytu stanu, granic czasowych treningu, prognoz oraz kursów i eksportu. |
+| `test_update.py`, `test_agent.py`, `test_monitor.py` | Testy chronologii aktualizacji, awarii, restartu, archiwum i oceny prognoz. |
 
 ## Wymagania
 
@@ -199,6 +204,50 @@ python3 -m counter_strike_engine.predict \
 
 Silnik wykonuje [`POST /api/v1/predictions`](../../backend/README_backend.md#post-apiv1predictions) dla każdego meczu przed startem. Wysyła `match_id`, nazwę `Elo_CS2`, wersję `1.0` oraz liczby od 0 do 1 w polach `prob_home`, `prob_away` i `prob_draw` (0 dla CS2). Pola odpowiadają kolejno drużynie gospodarzy, gościom i remisowi. PG sam wylicza kursy `MARKET_AVG` z marżą. Ponowna publikacja aktualizuje predykcję tego samego modelu dla danego meczu.
 
+### Aktualizacja ratingów
+
+```bash
+python3 -m counter_strike_engine.update \
+    --api-url http://malinka.adamkulwicki.pl:53000
+```
+
+`update` odczytuje wszystkie strony meczów CS2, dzięki czemu wykrywa także starsze korekty i jawnie wycofane wyniki. Każdy mecz ma w stanie jeden wynik. Identyczny wynik z kolejnego odczytu nie powoduje aktualizacji Elo. Gdy API nie podaje czasu dostępności, nowy wynik staje się dostępny w chwili pierwszego odczytu. Jeżeli backend podał wcześniejszy czas, który zmienia kolejność znanych wyników, silnik odtwarza stan z lokalnej historii. Korekta treści wyniku powoduje odtworzenie stanu z poprawionym wynikiem dostępnym od chwili odczytania korekty.
+
+Stan w wersji 2 zapisuje historię przetworzonych wyników obok ratingów. Przy pierwszej aktualizacji starszego stanu podaj przez `--history` CSV użyty do jego treningu. Domyślna ścieżka to `data/history_pg.csv` w katalogu silnika. Silnik sprawdza zgodność odtworzonego stanu przed migracją. Przy zmianie identyfikatorów w PG pobierz historię z bieżącej instancji i ponownie uruchom `train`. Możesz wskazać odrębny plik przez `--model-state`.
+
+### Cykliczne działanie agenta
+
+```bash
+# Jeden cykl z tabelą prognoz w terminalu
+python3 -m counter_strike_engine.agent \
+    --api-url http://malinka.adamkulwicki.pl:53000 \
+    --dry-run --once
+
+# Ciągłe działanie co 300 sekund po zakończeniu poprzedniego cyklu
+python3 -m counter_strike_engine.agent \
+    --api-url http://malinka.adamkulwicki.pl:53000 \
+    --dry-run --interval-seconds 300
+```
+
+W trybie `--dry-run`, który jest też domyślny, agent pobiera dane przez GET, zapisuje lokalny stan i archiwum. Możesz wskazać kopię stanu przez `--model-state` i osobne archiwum przez `--monitor-db`. Zatrzymaj pętlę skrótem Ctrl+C. Kolejne uruchomienie wczyta zapisany stan, a po błędzie agent ponowi cały cykl z wydłużaną przerwą.
+
+Opcja `--publish` włącza wysyłkę do PG przez istniejący endpoint REST po lokalnym zapisie prognoz. Protokół `/ws/agent` służy agentom obstawiającym. Silnik predykcyjny pobiera terminarz i wyniki oraz publikuje prawdopodobieństwa przez REST.
+
+### Monitoring rzeczywistych prognoz
+
+```bash
+python3 -m counter_strike_engine.monitor \
+    --api-url http://malinka.adamkulwicki.pl:53000
+```
+
+Agent dopisuje każdą prognozę do `data/monitor.sqlite3`, razem z czasem wygenerowania, datą startu z terminarza, wersją i konfiguracją modelu. Po wykryciu wyniku agent automatycznie aktualizuje raport. Można go także odczytać offline poleceniem `monitor`, używając tego samego adresu PG i wskazując `--db`, jeśli archiwum powstało pod inną ścieżką. Po wymianie bazy PG i zmianie ID użyj osobnego archiwum.
+
+Do oceny wchodzi **ostatnia zapisana prognoza sprzed startu**, zgodna z ID meczu i parą drużyn. Musi poprzedzać start zarówno według planu znanego przy prognozie, jak i według rekordu zakończonego meczu. Przy jednakowym czasie wygrywa późniejszy zapis. Korekty zmieniają rozstrzygnięcie używane w raporcie. Archiwum zachowuje wcześniejsze prognozy.
+
+Raport grupuje wybrane prognozy według konfiguracji i wersji. Liczy accuracy, Brier score, log loss oraz Brier skill score względem 50/50. Kalibracja porównuje średnią prognozowaną szansę drużyny A z odsetkiem jej wygranych w każdym z dziesięciu przedziałów. Ocena zaczyna zbierać próbę od rzeczywistych prognoz zapisanych przez agenta.
+
+PG zwraca bieżący stan meczów i filtruje po dacie startu. Do wydajnego pobierania samych zmian przydałby się czas udostępnienia wyniku oraz kursor zmian oparty na `updated_at` i ID meczu, obejmujący korekty i wycofania. Obecna pętla pobiera pełną listę meczów CS2 raz na cykl.
+
 ## Testy automatyczne
 
 Moduł `test_optimize.py` zawiera 9 metod testowych wykorzystujących bibliotekę `unittest`. Testy korzystają z kontrolowanych, sztucznych danych i tymczasowych plików CSV/JSON; nie wymagają połączenia z API, Dockera ani rzeczywistej historii CS2.
@@ -219,10 +268,15 @@ Moduł `test_optimize.py` zawiera 9 metod testowych wykorzystujących bibliotek�
 
 Moduł `test_live.py` uzupełnia testy o chronologię treningu, zgodność z replay, zapis i odczyt stanu Elo, prognozy dla nowych drużyn, obliczanie kursów, eksport, kontrolę ID meczów oraz publikację prawdopodobieństw.
 
+Testy aktualizacji, agenta i monitoringu sprawdzają m.in. powtórzone, opóźnione i skorygowane wyniki, zachowanie stanu po awarii oraz wybór prognozy przy zmianie daty rozpoczęcia.
+
 Z katalogu `engines/`:
 
 ```bash
-python3 -m unittest counter_strike_engine.test_optimize counter_strike_engine.test_live -v
+python3 -m unittest \
+    counter_strike_engine.test_optimize counter_strike_engine.test_live \
+    counter_strike_engine.test_update counter_strike_engine.test_agent \
+    counter_strike_engine.test_monitor -v
 ```
 
 `optimize.py` mierzy skuteczność i wybiera hiperparametry na historycznych meczach, natomiast `test_optimize.py` weryfikuje poprawność implementacji. Wyniki skuteczności na rzeczywistych danych podano w dalszych sekcjach, nie są one wynikami testów `unittest`.
@@ -316,7 +370,7 @@ Wyniki zapisano w `data/optimization_results.csv` i `data/best_params.json`.
 
 ## Aktualny stan projektu
 
-Silnik obsługuje eksperymenty na powtarzalnej historii i lokalne prognozy nowych spotkań. Replay buduje ratingi w pamięci, report zapisuje prognozy historyczne i metryki, a optimize wybiera konfigurację. Train zapisuje stan modelu po przetworzeniu historii, a predict używa tego stanu z bieżącym terminarzem PG.
+Silnik obsługuje eksperymenty na powtarzalnej historii i lokalne prognozy nowych spotkań. Replay buduje ratingi w pamięci, report zapisuje prognozy historyczne i metryki, a optimize wybiera konfigurację. Train zapisuje stan modelu po przetworzeniu historii, a predict używa tego stanu z bieżącym terminarzem PG. Agent automatyzuje aktualizację i zapis prognoz, a monitor ocenia je po rozstrzygnięciu.
 
 Reguła `data/` w repozytoryjnym `.gitignore` obejmuje historię, hiperparametry, stan modelu i pliki z prognozami.
 
@@ -367,7 +421,7 @@ Kursy mają początkowo służyć jako niezależny punkt odniesienia, nie jako c
 | 8 | Rozszerzenie danych i cech wejściowych | Planowane |
 | 9 | Rozszerzone modele predykcyjne | Planowane |
 | 10 | Zapis stanu modelu i predykcje przyszłych spotkań | Zaimplementowane lokalnie |
-| 11 | Automatyczne aktualizacje i agent produkcyjny | Planowane |
+| 11 | Automatyczne aktualizacje, agent i monitoring | Zaimplementowane lokalnie |
 
 ### Rozszerzenie modelu
 
@@ -385,4 +439,4 @@ Należy zachować tylko rozszerzenia, których wpływ na jakość predykcji zost
 
 Obecny tryb badawczy (CSV, replay, report, optimize) zostanie zachowany do eksperymentów. W przyszłości silnik produkcyjny będzie pobierał dane bezpośrednio z API backendu, bez konieczności ręcznego eksportu CSV przy każdej predykcji.
 
-Lokalne polecenia realizują pobranie historii, zapis i odczyt stanu, obliczanie prognoz oraz publikację przez REST. Kolejne prace obejmą aktualizowanie stanu w miarę napływu wyników, obsługę korekt i duplikatów oraz integrację według kontraktu agentów. Aktualizacja ratingów i obliczanie prognoz korzystają już ze wspólnej implementacji z backtestem.
+Lokalne polecenia realizują pobranie historii, zapis i odczyt stanu, obliczanie prognoz oraz publikację przez REST. Agent aktualizuje stan w miarę napływu wyników i zapisuje nowe prognozy do oceny. Aktualizacja ratingów i obliczanie prognoz korzystają ze wspólnej implementacji z backtestem. Wdrożenie ciągłego procesu na serwerze pozostaje kolejnym etapem.

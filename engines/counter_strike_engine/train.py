@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Optional
 
 from .elo import EloParameters
-from .model import ModelConfiguration, ModelState, write_atomic
-from .replay import build_model_state, read_events
+from .model import ModelConfiguration, ModelState, lock_model, write_atomic
+from .replay import build_model_state, match_events, read_events
 
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
-STATE_VERSION = 1
+STATE_VERSION = 2
 
 
 def _timestamp(value: str) -> datetime:
@@ -72,7 +72,7 @@ def save_model_state(model: ModelState, path: Path) -> None:
     if model.as_of is None or model.as_of.utcoffset() is None:
         raise ValueError("Stan modelu wymaga granicy czasowej ze strefą")
     document = {
-        "version": STATE_VERSION,
+        "version": STATE_VERSION if model.result_history is not None else 1,
         "as_of": model.as_of.isoformat(),
         "configuration": asdict(model.configuration),
         "ratings": {
@@ -95,6 +95,8 @@ def save_model_state(model: ModelState, path: Path) -> None:
         },
         "identity_matches": model.identity_matches,
     }
+    if model.result_history is not None:
+        document["result_history"] = model.result_history
     write_atomic(path, lambda stream: json.dump(
         document, stream, ensure_ascii=False, indent=2, allow_nan=False
     ))
@@ -104,7 +106,8 @@ def load_model_state(path: Path) -> ModelState:
     """Odtwarza migawkę i weryfikuje chronologię zapisanych zdarzeń."""
     try:
         document = _read_json(path)
-        if document.get("version") != STATE_VERSION:
+        version = document.get("version")
+        if version not in (1, STATE_VERSION):
             raise ValueError("Nieobsługiwana wersja stanu modelu")
         raw = document["configuration"]
         if not isinstance(raw["score_margin"], bool):
@@ -137,7 +140,15 @@ def load_model_state(path: Path) -> ModelState:
                 match_id: _timestamp(at) for match_id, at in document["processed_results"].items()
             },
             identity_matches=document["identity_matches"],
+            result_history=document["result_history"] if version == STATE_VERSION else None,
         )
+        if version == STATE_VERSION:
+            if not isinstance(model.result_history, dict) or set(model.result_history) != set(model.processed_results):
+                raise ValueError("Historia wyników musi odpowiadać przetworzonym meczom")
+            for match_id, match in model.result_history.items():
+                _, (available_at, _, _) = match_events(match)
+                if match_id != match["match_id"] or available_at != model.processed_results[match_id]:
+                    raise ValueError(f"Niezgodny zapis wyniku meczu {match_id}")
         state_times = chain(
             model.processed_results.values(),
             (at for _, at in model.ratings.values()),
@@ -149,7 +160,7 @@ def load_model_state(path: Path) -> ModelState:
         if not isinstance(model.identity_matches, list):
             raise ValueError("Mecze kontrolne muszą być zapisane jako lista")
         for match in model.identity_matches:
-            result_at = model.processed_results[match["match_id"]]
+            result_at = model.processed_results.get(match["match_id"], model.as_of)
             teams = (match["team_a_id"], match["team_b_id"])
             if _timestamp(match["starts_at"]) >= result_at or any(
                 not isinstance(team, str) or not team for team in teams
@@ -176,7 +187,9 @@ def train(
     model = build_model_state(read_events(history), configuration, cutoff.astimezone(timezone.utc))
     if not model.processed_results:
         raise ValueError("Przed granicą treningu nie było dostępnych wyników")
-    save_model_state(model, output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with lock_model(output):
+        save_model_state(model, output)
     return model
 
 

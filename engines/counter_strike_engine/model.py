@@ -1,7 +1,10 @@
 """Wspólny stan Elo używany przez replay, trening i predykcje."""
 
+import os
+import sqlite3
 from bisect import insort
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from math import isfinite
@@ -37,6 +40,7 @@ class ModelState:
     processed_results: dict[str, datetime] = field(default_factory=dict)
     as_of: Optional[datetime] = None
     identity_matches: list[dict[str, str]] = field(default_factory=list)
+    result_history: Optional[dict[str, dict[str, str]]] = None
 
     def rating_at(self, team: str, at: datetime) -> float:
         initial = self.configuration.parameters.initial_rating
@@ -118,6 +122,24 @@ class ModelState:
         self.processed_results[match_id] = at
 
 
+@contextmanager
+def lock_model(path: Path) -> Iterator[None]:
+    """Chroni odczyt i zapis stanu bieżącego procesu przed równoległą aktualizacją."""
+    resolved = path.resolve()
+    lock_path = resolved.with_suffix(resolved.suffix + ".lock")
+    # SQLite zwalnia blokadę także po awarii procesu. Plik blokady może pozostać na dysku.
+    try:
+        connection = sqlite3.connect(lock_path, timeout=0)
+    except sqlite3.Error as error:
+        raise OSError(f"Nie można otworzyć blokady pliku stanu {path}. {error}") from error
+    with closing(connection):
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as error:
+            raise OSError(f"Nie można zablokować pliku stanu {path}. {error}") from error
+        yield
+
+
 def write_atomic(path: Path, write: Callable[[TextIO], None]) -> None:
     """Podmienia plik dopiero po poprawnym zapisaniu całości."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,6 +150,8 @@ def write_atomic(path: Path, write: Callable[[TextIO], None]) -> None:
         ) as stream:
             temporary_path = Path(stream.name)
             write(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
         temporary_path.replace(path)
     finally:
         if temporary_path is not None:

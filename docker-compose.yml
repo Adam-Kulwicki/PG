@@ -81,5 +81,24 @@ services:
     volumes:
       - ./data/basketball:/app/data
 
+  football-engine:
+    image: ghcr.io/adam-kulwicki/bankrut-football-engine:${FOOTBALL_ENGINE_IMAGE_TAG:-dev}
+    build: ./engines/football_engine
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      - backend
+    restart: unless-stopped
+    environment:
+      FOOTBALL_API_URL: http://backend:3000
+      FOOTBALL_DATA_DIR: /app/data
+      FOOTBALL_BOOTSTRAP: "true"
+      FOOTBALL_PUBLISH: ${FOOTBALL_PUBLISH:-true}
+      FOOTBALL_INTERVAL_SECONDS: ${FOOTBALL_INTERVAL_SECONDS:-3600}
+      FOOTBALL_RETRAIN_DAYS: ${FOOTBALL_RETRAIN_DAYS:-7}
+    volumes:
+      - ./data/football:/app/data
+
 volumes:
   pgdata:

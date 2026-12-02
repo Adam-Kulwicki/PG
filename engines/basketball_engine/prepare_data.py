@@ -4,8 +4,28 @@ import numpy as np
 import json
 import requests
 from pathlib import Path
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:3000")
+GET_TIMEOUT = (10, 30)
+
+
+def _create_get_session() -> requests.Session:
+    session = requests.Session()
+    retry = Retry(
+        total=5,
+        connect=5,
+        read=5,
+        status=5,
+        backoff_factor=1.0,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=("GET",),
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
 
 BASE_SIM_COLS = [
     "OFF_RATING",
@@ -193,33 +213,36 @@ def fetch_matches_from_server(
     offset = 0
     limit = 1000
 
-    while True:
-        params: dict[str, str | int] = {
-            "sport": "BASKETBALL",
-            "competition": "NBA",
-            "limit": limit,
-            "offset": offset,
-        }
-        if status:
-            params["status"] = status
-        if season:
-            params["season"] = season
-        if date_from:
-            params["date_from"] = date_from
-        if date_to:
-            params["date_to"] = date_to
+    with _create_get_session() as session:
+        while True:
+            params: dict[str, str | int] = {
+                "sport": "BASKETBALL",
+                "competition": "NBA",
+                "limit": limit,
+                "offset": offset,
+            }
+            if status:
+                params["status"] = status
+            if season:
+                params["season"] = season
+            if date_from:
+                params["date_from"] = date_from
+            if date_to:
+                params["date_to"] = date_to
 
-        resp = requests.get(
-            f"{backend_url.rstrip('/')}/api/v1/matches", params=params, timeout=15
-        )
-        resp.raise_for_status()
-        batch = resp.json()
+            resp = session.get(
+                f"{backend_url.rstrip('/')}/api/v1/matches",
+                params=params,
+                timeout=GET_TIMEOUT,
+            )
+            resp.raise_for_status()
+            batch = resp.json()
 
-        if not batch:
-            break
+            if not batch:
+                break
 
-        all_matches.extend(batch)
-        offset += len(batch)
+            all_matches.extend(batch)
+            offset += len(batch)
 
     return all_matches
 
@@ -232,11 +255,14 @@ def fetch_player_ratings_from_server(
     if season:
         params["season"] = season
 
-    resp = requests.get(
-        f"{backend_url.rstrip('/')}/api/v1/basketball/players", params=params, timeout=15
-    )
-    resp.raise_for_status()
-    rows = resp.json()
+    with _create_get_session() as session:
+        resp = session.get(
+            f"{backend_url.rstrip('/')}/api/v1/basketball/players",
+            params=params,
+            timeout=GET_TIMEOUT,
+        )
+        resp.raise_for_status()
+        rows = resp.json()
 
     if not rows:
         return pd.DataFrame(), {}

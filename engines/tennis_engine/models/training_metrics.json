@@ -1,0 +1,63 @@
+{
+  "model_version": "1.0",
+  "min_matches_threshold": 5,
+  "best_iteration": 144,
+  "n_features": 19,
+  "split_sizes": {
+    "train": 5902,
+    "val": 983,
+    "calib": 1476,
+    "test": 1476
+  },
+  "evaluation": {
+    "overall": {
+      "pure_elo_baseline": {
+        "log_loss": 0.6402,
+        "brier_score": 0.22409,
+        "roc_auc": 0.69429,
+        "accuracy": 0.6294
+      },
+      "xgb_raw": {
+        "log_loss": 0.62305,
+        "brier_score": 0.21765,
+        "roc_auc": 0.70413,
+        "accuracy": 0.64024
+      },
+      "xgb_calibrated": {
+        "log_loss": 0.62484,
+        "brier_score": 0.21808,
+        "roc_auc": 0.70413,
+        "accuracy": 0.64905
+      }
+    },
+    "by_tour": {
+      "ATP": {
+        "xgb_calibrated": {
+          "log_loss": 0.62484,
+          "brier_score": 0.21808,
+          "roc_auc": 0.70413,
+          "accuracy": 0.64905
+        },
+        "pure_elo": {
+          "log_loss": 0.6402,
+          "brier_score": 0.22409,
+          "roc_auc": 0.69429,
+          "accuracy": 0.6294
+        },
+        "n": 1476
+      }
+    },
+    "top_10_features": {
+      "ELO_WIN_PROB_HOME": 0.34004,
+      "DIFF_ELO": 0.15724,
+      "DIFF_SURFACE_ELO": 0.14973,
+      "DIFF_GAMES_WON_PCT_15": 0.04899,
+      "ELO_AWAY": 0.03203,
+      "DIFF_EXPERIENCE_LOG": 0.02937,
+      "DAYS_REST_AWAY": 0.02792,
+      "ELO_HOME": 0.02791,
+      "DAYS_REST_HOME": 0.02147,
+      "DIFF_FATIGUE_GAMES_14D": 0.02144
+    }
+  }
+}

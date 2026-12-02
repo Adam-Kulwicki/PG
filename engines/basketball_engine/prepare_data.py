@@ -196,6 +196,7 @@ def fetch_matches_from_server(
     while True:
         params: dict[str, str | int] = {
             "sport": "BASKETBALL",
+            "competition": "NBA",
             "limit": limit,
             "offset": offset,
         }
@@ -208,7 +209,9 @@ def fetch_matches_from_server(
         if date_to:
             params["date_to"] = date_to
 
-        resp = requests.get(f"{backend_url}/api/v1/matches", params=params, timeout=15)
+        resp = requests.get(
+            f"{backend_url.rstrip('/')}/api/v1/matches", params=params, timeout=15
+        )
         resp.raise_for_status()
         batch = resp.json()
 
@@ -230,7 +233,7 @@ def fetch_player_ratings_from_server(
         params["season"] = season
 
     resp = requests.get(
-        f"{backend_url}/api/v1/basketball/players", params=params, timeout=15
+        f"{backend_url.rstrip('/')}/api/v1/basketball/players", params=params, timeout=15
     )
     resp.raise_for_status()
     rows = resp.json()

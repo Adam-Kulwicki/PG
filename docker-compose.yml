@@ -63,5 +63,23 @@ services:
     volumes:
       - ./data/cs2:/app/counter_strike_engine/data
 
+  basketball-engine:
+    image: ghcr.io/adam-kulwicki/bankrut-basketball-engine:${BASKETBALL_ENGINE_IMAGE_TAG:-dev}
+    build: ./engines/basketball_engine
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      - backend
+    restart: unless-stopped
+    environment:
+      BASKETBALL_API_URL: http://backend:3000
+      BASKETBALL_MODEL_DIR: /app/data
+      BASKETBALL_BOOTSTRAP: "true"
+      BASKETBALL_PUBLISH: ${BASKETBALL_PUBLISH:-true}
+      BASKETBALL_INTERVAL_SECONDS: ${BASKETBALL_INTERVAL_SECONDS:-1800}
+    volumes:
+      - ./data/basketball:/app/data
+
 volumes:
   pgdata:

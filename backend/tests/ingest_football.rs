@@ -345,9 +345,24 @@ fn parses_clubelo_country_tables_without_name_collisions() {
         Some(&(1573.0, Some(430)))
     );
     assert_eq!(rankings.get("FC Crotone"), Some(&(1453.0, None)));
+    assert_eq!(rankings.get("Delfino Pescara 1936"), Some(&(1472.0, None)));
+
+    // Kluby z sekcji `<i> Lower</i>` są pomijane, żeby nie odpytywać ich stron zwracających `302 -> /`.
+    assert!(!rankings.contains_key("SPAL"));
+    assert!(!rankings.contains_key("Brescia Calcio"));
+    assert!(!should_fetch_clubelo_team_page("SPAL", &rankings));
+    assert!(!should_fetch_clubelo_team_page("Brescia Calcio", &rankings));
 
     // Tymczasowe ratingi z sufiksem `p` (provisional) są pomijane.
     assert!(!rankings.contains_key("Provisional FC"));
+
+    // Przekierowanie `302 -> /` (HTML strony głównej z `const eloData` i wykresem bez `Date`)
+    // zwraca pustą historię zamiast błędu `missing field Date`.
+    let homepage_redirect = r#"<script>var vegaJson = {"datasets": {"d": [{"Name": "Barcelona", "Elo": 2039.3}]}}; const eloData = [['<td class="l"><a href="/Barcelona">Barcelona</a></td>', '2039']];</script>"#;
+    assert_eq!(
+        parse_clubelo_team_page_history(homepage_redirect).unwrap(),
+        Vec::new()
+    );
 
     // Strona bez `eloData`, ale z tabelą `<table class="ast">`, nadal zwraca poprawne ratingi.
     let tables_only = r#"<table class="ast"><tr><td class="l"><a href="/FRA"></a><small> 54 </small><a href="/Marseille"><span class="NonAst">MAR</span><span class="Ast">Marseille</span></a></td><td class="r">1775</td></tr></table>"#;
@@ -399,6 +414,20 @@ fn normalizes_top5_teams_leagues_and_source_config() {
         Some("us-salernitana-1919")
     );
     assert_eq!(clubelo_slug("Pisa SC"), Some("pisa-sc"));
+    assert_eq!(clubelo_slug("Delfino Pescara 1936"), Some("delfino-pescara"));
+    assert_eq!(clubelo_slug("Carpi FC 1909"), Some("ac-carpi"));
+    assert_eq!(normalize_football_team_name("Pescara"), "Delfino Pescara 1936");
+    assert_eq!(normalize_football_team_name("Carpi"), "Carpi FC 1909");
+    assert_eq!(
+        clubelo_slug("Delfino Pescara 1936"),
+        Some("delfino-pescara")
+    );
+    assert_eq!(clubelo_slug("Carpi FC 1909"), Some("ac-carpi"));
+    assert_eq!(
+        normalize_football_team_name("Pescara"),
+        "Delfino Pescara 1936"
+    );
+    assert_eq!(normalize_football_team_name("Carpi"), "Carpi FC 1909");
     assert_eq!(
         normalize_football_team_name("Bayern Munich"),
         "FC Bayern München"

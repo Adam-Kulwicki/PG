@@ -752,7 +752,7 @@ const TEAMS: &[TeamEntry] = &[
     },
     TeamEntry {
         canonical: "Carpi FC 1909",
-        clubelo: "Carpi",
+        clubelo: "ac-carpi",
         aliases: &["Carpi"],
     },
     TeamEntry {
@@ -767,7 +767,7 @@ const TEAMS: &[TeamEntry] = &[
     },
     TeamEntry {
         canonical: "Delfino Pescara 1936",
-        clubelo: "Pescara",
+        clubelo: "delfino-pescara",
         aliases: &["Pescara"],
     },
     TeamEntry {

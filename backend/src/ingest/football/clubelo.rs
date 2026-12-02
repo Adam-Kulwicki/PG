@@ -82,7 +82,14 @@ struct FootballMatchEloRow {
 
 /// Wyciąga historię ratingów Elo z osadzonego JSON-a Vega-Lite (`"datasets": { ...: [...] }`)
 /// na stronie `https://clubelo.com/{ClubSlug}`.
+///
+/// Jeśli podstrona nieaktywnego klubu przekierowała `302 -> /` (HTML strony głównej z `const eloData`),
+/// zwraca pusty wektor zamiast błędu parsowania, aby płynnie przejść do fallbacku z archiwum.
 pub fn parse_clubelo_team_page_history(html: &str) -> AppResult<Vec<ClubEloPoint>> {
+    if html.contains("const eloData = [") {
+        return Ok(Vec::new());
+    }
+
     let datasets_pos = html.find("\"datasets\"").ok_or_else(|| {
         AppError::ExternalData("ClubElo: brak sekcji datasets na stronie klubu".to_string())
     })?;
@@ -323,6 +330,7 @@ fn parse_clubelo_country_table_row(
 }
 
 /// Parsuje boczne tabele krajowe `<table class="ast">` (wszystkie aktywne kluby Top 5 krajów, także poza Top 50).
+/// Sekcja `<i>Lower</i>` jest pomijana, ponieważ podstrony tych klubów na `clubelo.com` przekierowują `302 -> /`.
 fn parse_clubelo_country_tables(
     html: &str,
     rankings: &mut HashMap<String, (f64, Option<i32>)>,
@@ -341,6 +349,7 @@ fn parse_clubelo_country_tables(
         let mut table_cursor = &after_open[..table_end];
         rest = &after_open[table_end + 8..];
 
+        let mut in_lower_section = false;
         while let Some(tr_start) = table_cursor.find("<tr") {
             let after_tr = &table_cursor[tr_start + 3..];
             let Some(tr_open_end) = after_tr.find('>') else {
@@ -352,6 +361,23 @@ fn parse_clubelo_country_tables(
             };
             let row = &after_tr_open[..tr_end];
             table_cursor = &after_tr_open[tr_end + 5..];
+
+            if !row.contains("href=\"/") {
+                if let Some(section_label) = extract_between(row, "<i>", "</i>").map(str::trim) {
+                    if section_label.eq_ignore_ascii_case("lower") {
+                        in_lower_section = true;
+                    } else if section_label
+                        .get(..5)
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("level"))
+                    {
+                        in_lower_section = false;
+                    }
+                }
+                continue;
+            }
+            if in_lower_section {
+                continue;
+            }
 
             parse_clubelo_country_table_row(row, rankings, authoritative);
         }

@@ -29,11 +29,17 @@ Aplikacja będzie dostępna pod adresem `http://localhost:5173`. Proxy Vite auto
 
 Z głównego katalogu repozytorium:
 
-```bash
-docker compose up -d --build
-```
+* **Z lokalnym zbudowaniem obrazów ze źródeł:**
+  ```bash
+  docker compose up -d --build
+  ```
+* **Z gotowych obrazów Multi-Arch (`linux/amd64` + `linux/arm64`) z GitHub Packages (`ghcr.io`), np. na Raspberry Pi:**
+  ```bash
+  BACKEND_IMAGE_TAG=prod FRONTEND_IMAGE_TAG=prod docker compose pull
+  BACKEND_IMAGE_TAG=prod FRONTEND_IMAGE_TAG=prod docker compose up -d --no-build
+  ```
 
-Frontend (Nginx z reverse proxy dla REST i WebSocket) nasłuchuje domyślnie pod adresem `http://localhost:8080` (port można zmienić zmienną `FRONTEND_PORT`).
+Frontend (Nginx z reverse proxy dla REST i WebSocket) nasłuchuje domyślnie pod adresem `http://localhost:8080` (port można zmienić zmienną `FRONTEND_PORT`). Obrazy frontendu publikuje automatycznie workflow `.github/workflows/frontend-build.yml` pod adresem `ghcr.io/adam-kulwicki/bankrut-frontend` (`:dev`, `:prod`, `:latest`).
 
 ## Walidacja kodu (zgodna z `.github/workflows/frontend-check.yml`)
 

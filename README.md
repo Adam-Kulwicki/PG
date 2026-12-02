@@ -104,9 +104,10 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 ## 4. Stos technologiczny
 
 * **Backend & Giełda Zakładów:** Rust (Edition 2021), `axum` 0.8 (REST + WebSockets), `tokio`, `sqlx` 0.9, `argon2` (Argon2id), `jsonwebtoken` (JWT `HS256`), `rust_decimal`, `reqwest` (z obsługą dekompresji `gzip`/`deflate`/`brotli`), `zip` (rozpakowywanie archiwów Kaggle), `tower-http`, `tracing` + `tracing-appender` (dzienne logi plikowe), `utoipa` + `utoipa-swagger-ui` (OpenAPI 3 + Swagger UI `/docs` z autoryzacją Bearer).
+* **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query, serwowane przez Nginx 1.27 z reverse proxy dla REST API (`/api/`, `/health`, `/docs`, `/api-docs/`) oraz WebSocket (`/ws/`).
 * **Baza danych:** PostgreSQL 16 (relacyjny rdzeń + polimorficzne szczegóły dyscyplin i metryki w `JSONB` z indeksami `GIN`).
 * **Silniki predykcyjne & Agenci AI:** Docelowo niezależne serwisy / skrypty komunikujące się z backendem przez HTTP REST (`/api/v1/...`) oraz WebSocket (`/ws/agent`). Obecnie w `engines/` znajdują się moduły Pythona: przygotowanie cech NBA (`pandas`, `nba_api`) oraz lokalny silnik Elo dla CS2 (biblioteka standardowa Pythona z oceną Brier Score i Log Loss; integracja z API backendu jest zaplanowana w `dataloader.py`).
-* **Konteneryzacja i CI/CD:** Docker (multi-stage build), Docker Compose, GitHub Actions (`backend-check.yml` – walidacja PR: `fmt` / `clippy` / `cargo test`; `backend-build.yml` – budowanie obrazów Multi-Arch dla `linux/amd64` i `linux/arm64` do `ghcr.io` po `push` na `dev`/`prod`).
+* **Konteneryzacja i CI/CD:** Docker (multi-stage build), Docker Compose, GitHub Actions (`backend-check.yml` / `frontend-check.yml` – walidacja PR; `backend-build.yml` / `frontend-build.yml` – budowanie i publikacja obrazów Multi-Arch dla `linux/amd64` i `linux/arm64` do `ghcr.io` po `push`/mergu na `dev`/`prod`).
 
 ---
 
@@ -116,19 +117,26 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 .
 ├── .env.example                 # Szablon zmiennych środowiskowych (skopiuj do .env)
 ├── .github/workflows/
-│   ├── backend-check.yml        # Walidacja kodu na PR i jako wywołanie z backend-build.yml (fmt, clippy, cargo test)
-│   └── backend-build.yml        # Budowanie i publikacja obrazów Multi-Arch (amd64/arm64) do ghcr.io (dev/prod)
+│   ├── backend-check.yml        # Walidacja backendu na PR i przed buildem (fmt, clippy, cargo test)
+│   ├── backend-build.yml        # Budowanie i publikacja obrazów Multi-Arch backendu (amd64/arm64) do ghcr.io
+│   ├── frontend-check.yml       # Walidacja frontendu na PR i przed buildem (typecheck, lint, test, build)
+│   └── frontend-build.yml       # Budowanie i publikacja obrazów Multi-Arch frontendu (amd64/arm64) do ghcr.io
 ├── backend/                     # Centralny serwer giełdy zakładów, auth, ETL i komunikacji WS (Rust/Axum)
 │   ├── migrations/              # Migracje schematu bazy PostgreSQL (4 dyscypliny, agenci AI, konta i kupony użytkowników)
 │   ├── src/                     # Kod źródłowy backendu (api, auth, domain, ingest, models, ws)
 │   ├── tests/                   # Testy jednostkowe, domenowe oraz fixtures zewnętrznych źródeł
 │   ├── Dockerfile               # Wieloetapowy obraz produkcyjny
 │   └── README_backend.md        # Szczegółowa dokumentacja backendu, endpointów, WS i planu rozwoju
+├── frontend/                    # Aplikacja webowa SPA (React 19 + Vite + Nginx reverse proxy)
+│   ├── src/                     # Kod źródłowy UI, klientów API/WS, kontekstów i testów
+│   ├── Dockerfile               # Wieloetapowy obraz Multi-Arch (BUILDPLATFORM Node -> Nginx)
+│   ├── nginx.conf               # Konfiguracja SPA + reverse proxy do backend:3000
+│   └── README_frontend.md       # Dokumentacja uruchomienia lokalnego i kontenerowego frontendu
 ├── engines/                     # Silniki predykcyjne ML i przygotowanie cech
 │   ├── basketball_engine/
 │   │   └── prepare_data.py      # Ekstrakcja statystyk NBA, rolling EWM, Elo i kar za absencje
 │   └── counter_strike_engine/   # Silnik Elo dla CS2 z modułami core, training, evaluation, runtime i tests
-└── docker-compose.yml           # Orkiestracja bazy PostgreSQL 16 i serwisu backend (wolumeny ./logs, ./data)
+└── docker-compose.yml           # Orkiestracja bazy PostgreSQL 16, backendu i frontendu (wolumeny ./logs, ./data)
 ```
 
 *(Katalogi `logs/` oraz `data/` tworzone są w czasie działania usług i mapowane w `docker-compose.yml` — są ignorowane przez Gita w `.gitignore`.)*
@@ -150,22 +158,24 @@ cp .env.example .env
 *(Plik `.env` jest ignorowany przez Gita w `.gitignore`; opis wszystkich zmiennych znajdziesz w [`.env.example`](.env.example) i w [`backend/README_backend.md`](backend/README_backend.md).)*
 
 ### 2. Uruchomienie usług
-Plik `docker-compose.yml` zawiera zarówno konfigurację gotowego obrazu z `ghcr.io` (`image:`), jak i budowania lokalnego (`build: ./backend`):
+Plik `docker-compose.yml` zawiera zarówno konfigurację gotowych obrazów z `ghcr.io` (`image:`), jak i budowania lokalnego (`build:` dla `backend` i `frontend`):
 
-* **Uruchomienie z lokalnym zbudowaniem obrazu ze źródeł:**
+* **Uruchomienie z lokalnym zbudowaniem obrazów ze źródeł:**
   ```bash
   docker compose up -d --build
   ```
-* **Uruchomienie gotowego obrazu opublikowanego w `ghcr.io`** (tag wybierany przez `BACKEND_IMAGE_TAG`, domyślnie `dev`, np. `dev`, `prod`, `latest`):
+* **Uruchomienie gotowych obrazów Multi-Arch z `ghcr.io`** (np. na Raspberry Pi `arm64`; tagi wybierane przez `BACKEND_IMAGE_TAG` i `FRONTEND_IMAGE_TAG`, domyślnie `dev`, np. `dev`, `prod`, `latest`):
   ```bash
-  BACKEND_IMAGE_TAG=prod docker compose pull backend
-  BACKEND_IMAGE_TAG=prod docker compose up -d --no-build
+  BACKEND_IMAGE_TAG=prod FRONTEND_IMAGE_TAG=prod docker compose pull
+  BACKEND_IMAGE_TAG=prod FRONTEND_IMAGE_TAG=prod docker compose up -d --no-build
   ```
+  *(Jeśli oba tagi są już zapisane w `.env`, wystarczy samo `docker compose pull && docker compose up -d --no-build`.)*
 
 Po starcie:
-* Backend API dostępny jest pod adresem `http://localhost:3000` (diagnostyka: `GET http://localhost:3000/health`).
-* Interaktywna dokumentacja **Swagger UI** dostępna jest pod adresem `http://localhost:3000/docs` (z przyciskiem **Authorize** do testowania chronionych endpointów JWT; surowa specyfikacja OpenAPI 3 JSON: `GET http://localhost:3000/api-docs/openapi.json`).
-* WebSocket dla agentów AI nasłuchuje pod adresem `ws://localhost:3000/ws/agent`.
+* Frontend (Nginx + reverse proxy dla API i WebSocket) dostępny jest pod adresem `http://localhost:8080` (port można zmienić zmienną `FRONTEND_PORT`).
+* Backend API dostępny jest również bezpośrednio pod adresem `http://localhost:3000` (diagnostyka: `GET http://localhost:3000/health`).
+* Interaktywna dokumentacja **Swagger UI** dostępna jest pod adresem `http://localhost:3000/docs` oraz `http://localhost:8080/docs` (z przyciskiem **Authorize** do testowania chronionych endpointów JWT; surowa specyfikacja OpenAPI 3 JSON: `GET /api-docs/openapi.json`).
+* WebSocket dla agentów AI nasłuchuje pod adresem `ws://localhost:3000/ws/agent` (oraz przez proxy `ws://localhost:8080/ws/agent`).
 * PostgreSQL uruchamia automatycznie migracje SQLx tworzące czysty schemat bazy dla 4 dyscyplin, agentów AI oraz kont użytkowników (bez danych startowych / seeda — dane sportowe pobiera harmonogram ETL lub `POST /api/v1/ingest/{sport}`, agentów rejestruje się przez `POST /api/v1/agents`, a ludzkich typerów przez `POST /api/v1/auth/register`).
 * Mapowane wolumeny hosta: `./logs:/app/logs` (dzienne pliki logów po ustawieniu `LOG_TO_FILE=true`) oraz `./data:/app/data` (lokalny cache archiwum ClubElo `clubelo_elo_ratings.csv` oraz datasetu Kaggle CS2 `cs2_games.csv` i `cs2_games.csv.version`).
 
@@ -176,4 +186,5 @@ Po starcie:
 Szczegółowy opis architektury serwera, zrealizowanych modułów ETL, pełna specyfikacja wszystkich endpointów REST API, kontrakt protokołu WebSocket, tabela zmiennych środowiskowych oraz plan dalszego rozwoju znajdują się w dokumentacji poszczególnych komponentów:
 
 * **[backend/README_backend.md](backend/README_backend.md)** — dokumentacja serwera backendowego (`Rust / Axum`)
+* **[frontend/README_frontend.md](frontend/README_frontend.md)** — dokumentacja aplikacji webowej (`React / Vite / Nginx`)
 * **[engines/counter_strike_engine/README.md](engines/counter_strike_engine/README.md)** — dokumentacja silnika predykcyjnego Elo dla CS2

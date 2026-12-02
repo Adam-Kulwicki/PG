@@ -1,3 +1,6 @@
+import argparse
+import os
+
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.frozen import FrozenEstimator
 from sklearn.metrics import accuracy_score, brier_score_loss, log_loss
@@ -15,14 +18,25 @@ from prepare_data import (
 from send import send_prediction_to_backend
 
 
+def _default_api_url() -> str:
+    return (
+        (os.getenv("BASKETBALL_API_URL") or os.getenv("BACKEND_URL") or "").strip()
+        or "http://localhost:3000"
+    )
+
+
 def run_historical_pipeline(
-    train_until_season: str = "2024-25",
+    train_until_season: str = "2024-2025",
     n_simulations: int = 1000,
     send_to_server: bool = False,
     seed: int = 1,
+    backend_url: str | None = None,
 ) -> None:
-    finished_matches = fetch_matches_from_server(status="FINISHED")
-    raw_df = fetch_nba_info_from_server(finished_matches=finished_matches)
+    api_url = (backend_url or _default_api_url()).rstrip("/")
+    finished_matches = fetch_matches_from_server(status="FINISHED", backend_url=api_url)
+    raw_df = fetch_nba_info_from_server(
+        finished_matches=finished_matches, backend_url=api_url
+    )
 
     # Przygotowanie zbioru treningowego bez data leakage
     games_df, feature_cols, _ = prepare_training_data(raw_df)
@@ -32,7 +46,7 @@ def run_historical_pipeline(
     )
     if len(train_pool) < 100:
         raise ValueError(
-            f"Za mało meczów treningowych ({len(train_pool)}) dla sezounu {train_until_season}. "
+            f"Za mało meczów treningowych ({len(train_pool)}) dla sezonu {train_until_season}."
         )
 
     # 85% na trening XGBoost, 15% na kalibrację prawdopodobieństw
@@ -71,6 +85,9 @@ def run_historical_pipeline(
         and m.get("away_score") is not None
     ]
     future_matches.sort(key=lambda m: (m["match_date"], m["id"]))
+    if not future_matches:
+        print(f"Brak zakończonych meczów po sezonie {train_until_season}.")
+        return
 
     last_season = train_until_season
     y_true, y_prob = [], []
@@ -116,6 +133,7 @@ def run_historical_pipeline(
                 match_id=m["id"],
                 mc_result=sim,
                 base_features=feats,
+                backend_url=api_url,
             )
             print(
                 f"[OK] Sezon {m['season']} | Mecz #{m['id']} ({h_abbr} vs {a_abbr}) "
@@ -132,9 +150,52 @@ def run_historical_pipeline(
 
     preds = [int(p >= 0.5) for p in y_prob]
     print(f"Accuracy:          {accuracy_score(y_true, preds):.2%}")
-    print(f"Log-loss:          {log_loss(y_true, y_prob):.4f}")
+    print(f"Log-loss:          {log_loss(y_true, y_prob, labels=[0, 1]):.4f}")
     print(f"Brier score:       {brier_score_loss(y_true, y_prob):.4f}")
 
 
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Historyczny backtest NBA i opcjonalna wysyłka kursów do backendu."
+    )
+    parser.add_argument(
+        "--api-url",
+        default=_default_api_url(),
+        help="Adres backendu PG (env: BASKETBALL_API_URL / BACKEND_URL)",
+    )
+    parser.add_argument(
+        "--train-until-season",
+        default="2024-2025",
+        help="Ostatni sezon włączony do treningu (format RRRR-RRRR)",
+    )
+    parser.add_argument(
+        "--simulations",
+        type=int,
+        default=1000,
+        help="Liczba symulacji Monte Carlo na mecz",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=1,
+        help="Ziarno generatora losowego",
+    )
+    parser.add_argument(
+        "--publish",
+        "--send",
+        dest="send",
+        action="store_true",
+        help="Wyślij wyliczone predykcje do POST /api/v1/predictions",
+    )
+    args = parser.parse_args()
+    run_historical_pipeline(
+        train_until_season=args.train_until_season,
+        n_simulations=args.simulations,
+        send_to_server=args.send,
+        seed=args.seed,
+        backend_url=args.api_url,
+    )
+
+
 if __name__ == "__main__":
-    run_historical_pipeline(train_until_season="2024-2025", send_to_server=False)
+    main()

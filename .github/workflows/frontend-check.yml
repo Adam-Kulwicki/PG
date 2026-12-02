@@ -3,7 +3,7 @@ name: Frontend Check
 on:
   pull_request:
     branches: [ prod, dev ]
-    paths: [ 'frontend/**', '.github/workflows/frontend-check.yml' ]
+    paths: [ 'frontend/**', '.github/workflows/frontend-check.yml', '.github/workflows/frontend-build.yml' ]
   workflow_call:
 
 concurrency:

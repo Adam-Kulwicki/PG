@@ -1,5 +1,5 @@
-# Etap 1: Budowanie aplikacji statycznej Vite/React
-FROM node:20-alpine AS builder
+# Etap 1: Budowanie aplikacji statycznej Vite/React (natywnie na BUILDPLATFORM, bez emulacji QEMU)
+FROM --platform=$BUILDPLATFORM node:20-alpine AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./

@@ -414,9 +414,15 @@ fn normalizes_top5_teams_leagues_and_source_config() {
         Some("us-salernitana-1919")
     );
     assert_eq!(clubelo_slug("Pisa SC"), Some("pisa-sc"));
-    assert_eq!(clubelo_slug("Delfino Pescara 1936"), Some("delfino-pescara"));
+    assert_eq!(
+        clubelo_slug("Delfino Pescara 1936"),
+        Some("delfino-pescara")
+    );
     assert_eq!(clubelo_slug("Carpi FC 1909"), Some("ac-carpi"));
-    assert_eq!(normalize_football_team_name("Pescara"), "Delfino Pescara 1936");
+    assert_eq!(
+        normalize_football_team_name("Pescara"),
+        "Delfino Pescara 1936"
+    );
     assert_eq!(normalize_football_team_name("Carpi"), "Carpi FC 1909");
     assert_eq!(
         clubelo_slug("Delfino Pescara 1936"),

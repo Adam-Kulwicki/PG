@@ -46,5 +46,22 @@ services:
     ports:
       - "${FRONTEND_PORT:-8080}:80"
 
+  cs2-engine:
+    image: ghcr.io/adam-kulwicki/bankrut-cs2-engine:${CS2_ENGINE_IMAGE_TAG:-dev}
+    build: ./engines/counter_strike_engine
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      - backend
+    restart: unless-stopped
+    environment:
+      CS2_API_URL: http://backend:3000
+      CS2_BOOTSTRAP: "true"
+      CS2_PUBLISH: ${CS2_PUBLISH:-true}
+      CS2_INTERVAL_SECONDS: ${CS2_INTERVAL_SECONDS:-300}
+    volumes:
+      - ./data/cs2:/app/counter_strike_engine/data
+
 volumes:
   pgdata:

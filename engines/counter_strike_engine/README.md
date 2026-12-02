@@ -273,6 +273,21 @@ W trybie `--dry-run`, który jest też domyślny, agent pobiera dane przez GET, 
 
 Opcja `--publish` włącza wysyłkę do PG przez istniejący endpoint REST po lokalnym zapisie prognoz. Protokół `/ws/agent` służy agentom obstawiającym. Silnik predykcyjny pobiera terminarz i wyniki oraz publikuje prawdopodobieństwa przez REST.
 
+### Uruchomienie w Dockerze (Docker Compose / GHCR)
+
+Agent obsługuje opcję `--bootstrap` (oraz zmienne środowiskowe `CS2_API_URL`, `CS2_BOOTSTRAP`, `CS2_PUBLISH`, `CS2_INTERVAL_SECONDS`, `CS2_RESULT_DELAY_HOURS`). Gdy plik `model_state.json` nie istnieje, agent automatycznie pobiera historię z backendu, buduje początkowy stan Elo (z `best_params.json`, jeśli jest obecny, lub z domyślnej konfiguracji `K=16, score_margin=0.5`) i przechodzi do normalnych cykli z ponawianiem po błędach startu.
+
+W głównym [docker-compose.yml](../../docker-compose.yml) usługa `cs2-engine` korzysta z obrazu wieloarchitekturowego `ghcr.io/adam-kulwicki/bankrut-cs2-engine` (`linux/amd64`, `linux/arm64`), startuje automatycznie z backendem i zapisuje pliki stanu (`model_state.json`, `history_pg.csv`, `monitor.sqlite3`) w katalogu `./data/cs2` obok `docker-compose.yml`.
+
+```bash
+# Pobranie i uruchomienie na serwerze (bez klonowania repozytorium)
+docker compose pull cs2-engine
+docker compose up -d --no-build
+docker compose logs -f cs2-engine
+```
+
+Po wyczyszczeniu lub wymianie bazy PostgreSQL usuń plik `./data/cs2/model_state.json` i zrestartuj kontener `cs2-engine`, aby automatycznie odbudował stan dla nowych identyfikatorów meczów.
+
 ### Monitoring rzeczywistych prognoz
 
 ```bash

@@ -8,7 +8,7 @@ from pathlib import Path
 import joblib
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.frozen import FrozenEstimator
-from prepare_data import load_local_data
+from prepare_data import fetch_nba_info_from_server, prepare_training_data
 
 # Mute logów optuny bo bardzo długie (poza warningami i błędami)
 optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -60,7 +60,7 @@ def train_model(
     feature_cols: list[str],
     current_elo: dict[str, float] | None = None,
     model_dir: str = "models",
-    tune: bool = False,
+    tune: bool = True,
 ) -> tuple[CalibratedClassifierCV, dict]:
     # Podział chronologiczny bez losowania, żeby uniknąć data leakage
     # (68% trening, 12% kalibracja prawdopodobieństw, 20% test)
@@ -142,12 +142,13 @@ def train_model(
         json.dumps(feature_cols), encoding="utf-8"
     )
 
+    # tutaj znowu zmieniamy na odpowiedni dla Rusta typ daty
     if current_elo is not None:
+        last_game_date = pd.to_datetime(games["GAME_DATE"].max()).tz_localize("UTC")
         elo_state = {
             "last_season": str(games["SEASON_YEAR"].iloc[-1]),
-            "processed_game_ids": sorted(
-                games["GAME_ID"].astype(str).str.zfill(10).tolist()
-            ),
+            "last_synced_date": last_game_date.isoformat(),
+            "processed_server_match_ids": [],
             "ratings": current_elo,
         }
         (out_dir / "current_elo.json").write_text(
@@ -174,22 +175,28 @@ def load_model(
         else:
             elo_state = {
                 "last_season": None,
-                "processed_game_ids": [],
+                "last_synced_date": None,
+                "processed_server_match_ids": [],
                 "ratings": raw_elo,
             }
     else:
-        elo_state = {"last_season": None, "processed_game_ids": [], "ratings": {}}
-
+        elo_state = {
+            "last_season": None,
+            "last_synced_date": None,
+            "processed_server_match_ids": [],
+            "ratings": {},
+        }
     return model, feature_cols, elo_state
 
 
-# Szybki test w mainie
 if __name__ == "__main__":
-    local = load_local_data("data")
+    raw_df = fetch_nba_info_from_server()
+    games_df, feature_cols, current_elo = prepare_training_data(raw_df)
+
     model, metrics = train_model(
-        games=local["games_train"],
-        feature_cols=local["feature_cols"],
-        current_elo=local["elo_state"]["ratings"],
+        games=games_df,
+        feature_cols=feature_cols,
+        current_elo=current_elo,
         tune=False,
     )
     print("Wyniki treningu i kalibracji:")

@@ -1,9 +1,13 @@
-import json
 import numpy as np
 import pandas as pd
-from prepare_data import BASE_SIM_COLS
-from prepare_data import load_local_data, build_matchup_features
+from prepare_data import (
+    BASE_SIM_COLS,
+    load_server_data,
+    build_matchup_features,
+    resolve_team_abbr,
+)
 from train import load_model
+from send import send_prediction_to_backend
 
 
 def run_monte_carlo(
@@ -113,27 +117,67 @@ def run_monte_carlo(
     return result
 
 
-# Szybki test w mainie
+def run_predictions_from_server(
+    model_dir: str = "models",
+    n_simulations: int = 10000,
+    seed: int | None = 1,
+) -> None:
+    model, feature_cols, _ = load_model(model_dir)
+    server_data = load_server_data(elo_path=f"{model_dir}/current_elo.json")
+
+    scheduled_matches = server_data["scheduled_matches"]
+    missing_by_team = server_data["missing_by_team"]
+
+    if not scheduled_matches:
+        print("Brak zaplanowanych meczów (SCHEDULED) na serwerze.")
+        return
+
+    for match in scheduled_matches:
+        match_id = match["id"]
+        home_abbr = resolve_team_abbr(match["home_name"])
+        away_abbr = resolve_team_abbr(match["away_name"])
+
+        missing_home = missing_by_team.get(home_abbr, [])
+        missing_away = missing_by_team.get(away_abbr, [])
+
+        try:
+            feats, covs = build_matchup_features(
+                df=server_data["raw_games"],
+                current_elo=server_data["current_elo"],
+                home_team=home_abbr,
+                away_team=away_abbr,
+                players_df=server_data["players"],
+                missing_home=missing_home,
+                missing_away=missing_away,
+                match_date=match["match_date"],
+            )
+
+            sim_result = run_monte_carlo(
+                model=model,
+                base_features=feats,
+                feature_cols=feature_cols,
+                cov_matrices=covs,
+                n_simulations=n_simulations,
+                seed=seed,
+            )
+
+            # Wysyłamy predykcję bezpośrednio do POST /api/v1/predictions
+            saved = send_prediction_to_backend(
+                match_id=match_id,
+                mc_result=sim_result,
+                base_features=feats,
+                missing_home=missing_home,
+                missing_away=missing_away,
+            )
+
+            print(
+                f"[OK] Mecz #{match_id} ({home_abbr} vs {away_abbr}) "
+                f"P(H)={sim_result['home_win_prob']:.2%} "
+                f"OUT_H={missing_home}, OUT_A={missing_away} prediction_id={saved['id']}"
+            )
+        except Exception as e:
+            print(f"[BŁĄD] Mecz #{match_id} ({home_abbr} vs {away_abbr}): {e}")
+
+
 if __name__ == "__main__":
-    local = load_local_data("data")
-    model, feature_cols, elo_state = load_model("models")
-
-    feats, covs = build_matchup_features(
-        df=local["raw_games"],
-        current_elo=elo_state["ratings"],
-        home_team="NYK",
-        away_team="SAS",
-        players_df=local["players"],
-        missing_home=[],
-        missing_away=[],
-        match_date="2026-12-02",
-    )
-
-    sim_result = run_monte_carlo(
-        model=model,
-        base_features=feats,
-        feature_cols=feature_cols,
-        cov_matrices=covs,
-        seed=1,
-    )
-    print(json.dumps(sim_result, indent=2))
+    run_predictions_from_server()

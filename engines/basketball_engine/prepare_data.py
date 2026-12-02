@@ -1,9 +1,11 @@
-import time
+import os
 import pandas as pd
 import numpy as np
-from nba_api.stats.endpoints import teamgamelogs, leaguedashplayerstats
 import json
+import requests
 from pathlib import Path
+
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:3000")
 
 BASE_SIM_COLS = [
     "OFF_RATING",
@@ -16,78 +18,241 @@ BASE_SIM_COLS = [
     "PIE",
 ]
 STATS_COLS = BASE_SIM_COLS + ["NET_RATING"]
-adv_cols = ["GAME_ID", "TEAM_ID"] + STATS_COLS
 
 
-# Funkcja odpowiedzialna za pobranie wszystkich meczów z NBA z lat 2018 do 2026
-def fetch_nba_info(
-    start_year: int = 2018,
-    end_year: int = 2026,
-    season_types: tuple = ("Regular Season", "Playoffs"),
+NBA_TEAM_TO_ABBR = {
+    "Atlanta Hawks": "ATL",
+    "Boston Celtics": "BOS",
+    "Brooklyn Nets": "BKN",
+    "Charlotte Hornets": "CHA",
+    "Chicago Bulls": "CHI",
+    "Cleveland Cavaliers": "CLE",
+    "Dallas Mavericks": "DAL",
+    "Denver Nuggets": "DEN",
+    "Detroit Pistons": "DET",
+    "Golden State Warriors": "GSW",
+    "Houston Rockets": "HOU",
+    "Indiana Pacers": "IND",
+    "Los Angeles Clippers": "LAC",
+    "LA Clippers": "LAC",
+    "Los Angeles Lakers": "LAL",
+    "Memphis Grizzlies": "MEM",
+    "Miami Heat": "MIA",
+    "Milwaukee Bucks": "MIL",
+    "Minnesota Timberwolves": "MIN",
+    "New Orleans Pelicans": "NOP",
+    "New York Knicks": "NYK",
+    "Oklahoma City Thunder": "OKC",
+    "Orlando Magic": "ORL",
+    "Philadelphia 76ers": "PHI",
+    "Phoenix Suns": "PHX",
+    "Portland Trail Blazers": "POR",
+    "Sacramento Kings": "SAC",
+    "San Antonio Spurs": "SAS",
+    "Toronto Raptors": "TOR",
+    "Utah Jazz": "UTA",
+    "Washington Wizards": "WAS",
+}
+
+
+# Zamieniamy pełne nazwy na skróty
+def resolve_team_abbr(name: str) -> str:
+    clean = name.strip()
+    if clean.upper() in NBA_TEAM_TO_ABBR.values():
+        return clean.upper()
+    if clean in NBA_TEAM_TO_ABBR:
+        return NBA_TEAM_TO_ABBR[clean]
+    raise KeyError(f"Nieznana nazwa drużyny z serwera: '{name}'")
+
+
+# Pobieramy zaawansowane statystyki z pola w jsonie
+def extract_team_boxscore(
+    details: dict, side: str, pts_for: float, pts_against: float
+) -> dict[str, float]:
+    side_lower = side.lower()  # "home" lub "away"
+    side_upper = side.upper()  # "HOME" lub "AWAY"
+    nested = (
+        details.get(f"{side_lower}_stats")
+        or details.get(f"{side_upper}_STATS")
+        or details.get(side_lower)
+        or details.get(side_upper)
+        or {}
+    )
+
+    stats: dict[str, float] = {}
+    for col in BASE_SIM_COLS:
+        col_lower = col.lower()
+        val = (
+            nested.get(col)
+            if col in nested
+            else nested.get(col_lower)
+            if col_lower in nested
+            else details.get(f"{col}_{side_upper}")
+            if f"{col}_{side_upper}" in details
+            else details.get(f"{side_lower}_{col_lower}")
+        )
+        stats[col] = float(val) if val is not None else np.nan
+
+    net_val = (
+        nested.get("NET_RATING")
+        or nested.get("net_rating")
+        or details.get(f"NET_RATING_{side_upper}")
+        or details.get(f"{side_lower}_net_rating")
+    )
+    if net_val is not None:
+        stats["NET_RATING"] = float(net_val)
+    elif not np.isnan(stats["OFF_RATING"]) and not np.isnan(stats["DEF_RATING"]):
+        stats["NET_RATING"] = stats["OFF_RATING"] - stats["DEF_RATING"]
+    else:
+        stats["NET_RATING"] = float(pts_for - pts_against)
+
+    return stats
+
+
+# Funkcja odpowiedzialna za pobranie zakończonych meczów NBA z serwera i rozbicie ich na logi drużyn
+def fetch_nba_info_from_server(
+    finished_matches: list[dict] | None = None,
+    date_from: str | None = None,
+    backend_url: str = BACKEND_URL,
 ) -> pd.DataFrame:
-    all_info = []
+    # Jeżeli nie przekazaliśmy gotowej listy meczów, pobieramy ją z endpointu /api/v1/matches
+    if finished_matches is None:
+        finished_matches = fetch_matches_from_server(
+            status="FINISHED", date_from=date_from, backend_url=backend_url
+        )
+    # Jeżli nie mamy żadnych zakończonych meczy błąd pobrania info
+    if not finished_matches:
+        raise RuntimeError("Brak zakończonych meczów (FINISHED) na serwerze.")
 
-    for year in range(start_year, end_year + 1):
-        season_str = f"{year}-{str(year + 1)[-2:]}"  # to aktualny sezon który pobieramy
-        # Pobieramy statystyki zarówno z playoffów jak i sezonu regularnego
-        for s_type in season_types:
-            try:
-                # Pobranie statystyk podstawowych tj. PTS, FGA, FTA, OREB, TOV, WL, MATCHUP
-                base_df = teamgamelogs.TeamGameLogs(
-                    season_nullable=season_str,
-                    season_type_nullable=s_type,
-                    measure_type_player_game_logs_nullable="Base",
-                    timeout=60,
-                ).get_data_frames()[0]
-                time.sleep(0.7)  # Krótka pauza dla bezpieczeństwa IP
+    rows = []
+    for m in finished_matches:
+        if m.get("home_score") is None or m.get("away_score") is None:
+            continue
 
-                # Pobranie bardziej zaawansowanych statystyk (dokładne ORtg, DRtg, Pace, eFG%, TS%, PIE)
-                adv_df = teamgamelogs.TeamGameLogs(
-                    season_nullable=season_str,
-                    season_type_nullable=s_type,
-                    measure_type_player_game_logs_nullable="Advanced",
-                    timeout=60,
-                ).get_data_frames()[0]
-                time.sleep(0.7)  # Znowu czekamy chwilę dla bezpieczeństwa IP
+        details = m.get("match_details") or {}
+        home_abbr = resolve_team_abbr(m["home_name"])
+        away_abbr = resolve_team_abbr(m["away_name"])
 
-                if base_df.empty or adv_df.empty:
-                    continue
+        # Wymiszenie parsowania z wiodącymi zerami dzięki temu mamy informacje, które gry to Playoffs
+        is_po = bool(
+            details.get("is_playoffs", False)
+            or str(details.get("season_type", "")).lower() == "playoffs"
+        )
+        raw_gid = str(details.get("nba_game_id") or m["id"]).zfill(10)
+        if is_po and not raw_gid.startswith(("004", "005")):
+            raw_gid = "004" + raw_gid[3:]
 
-                # Wymuszenie prawdiłowego parsonwania game_id
-                base_df["GAME_ID"] = base_df["GAME_ID"].astype(str)
-                adv_df["GAME_ID"] = adv_df["GAME_ID"].astype(str)
-                # Łączymy wszystkie cechy do jednej tabeli wybierając tylko
-                # pożądane (z adv_cols)
-                merged = pd.merge(
-                    base_df, adv_df[adv_cols], on=["GAME_ID", "TEAM_ID"], how="inner"
-                )
-                all_info.append(merged)
+        home_pts = float(m["home_score"])
+        away_pts = float(m["away_score"])
+        # Pobranie zaawansowanych statystyk (ORtg, DRtg, Pace, eFG%, TS%, PIE) dla obu drużyn
+        home_stats = extract_team_boxscore(details, "HOME", home_pts, away_pts)
+        away_stats = extract_team_boxscore(details, "AWAY", away_pts, home_pts)
 
-            except Exception as e:
-                print(f"Błąd podczas pobierania {season_str} ({s_type}): {e}")
-                time.sleep(3)  # W razie przycięcia serwerów odczekujemy chwilę
+        base_meta = {
+            "GAME_ID": raw_gid,
+            "SERVER_MATCH_ID": m["id"],
+            "GAME_DATE": m["match_date"],
+            "SEASON_YEAR": m["season"],
+        }
+        # Rozbijamy każdy mecz na wiersz gości i wiersz gospodarzy
+        rows.append(
+            {
+                **base_meta,
+                "TEAM_ID": m["home_participant_id"],
+                "TEAM_ABBREVIATION": home_abbr,
+                "MATCHUP": f"{home_abbr} vs. {away_abbr}",
+                "PTS": home_pts,
+                **home_stats,
+            }
+        )
+        rows.append(
+            {
+                **base_meta,
+                "TEAM_ID": m["away_participant_id"],
+                "TEAM_ABBREVIATION": away_abbr,
+                "MATCHUP": f"{away_abbr} @ {home_abbr}",
+                "PTS": away_pts,
+                **away_stats,
+            }
+        )
 
-    # Jeżeli nasze informacje sa puste gdzieś popełniliśmy błąd
-    if not all_info:
-        raise RuntimeError("Nie udało się pobrać żadnych danych")
+    df = pd.DataFrame(rows)
+    if df.empty:
+        raise RuntimeError("Nie udało się zbudować tabeli meczów z danych serwera.")
+    return df
 
-    return pd.concat(all_info, ignore_index=True)
+
+def fetch_matches_from_server(
+    status: str | None = None,
+    season: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    backend_url: str = BACKEND_URL,
+) -> list[dict]:
+    all_matches = []
+    offset = 0
+    limit = 5000
+
+    while True:
+        params: dict[str, str | int] = {
+            "sport": "BASKETBALL",
+            "limit": limit,
+            "offset": offset,
+        }
+        if status:
+            params["status"] = status
+        if season:
+            params["season"] = season
+        if date_from:
+            params["date_from"] = date_from
+        if date_to:
+            params["date_to"] = date_to
+
+        resp = requests.get(f"{backend_url}/api/v1/matches", params=params, timeout=15)
+        resp.raise_for_status()
+        batch = resp.json()
+
+        all_matches.extend(batch)
+        if len(batch) < limit:
+            break
+        offset += limit
+
+    return all_matches
 
 
-def fetch_player_ratings(season: str = "2026-27") -> pd.DataFrame:
-    # Pobieranie statystyk aktywnych graczy w sezonie i liczy ich rating (wpływ na grę)
-    df = leaguedashplayerstats.LeagueDashPlayerStats(
-        season=season,
-        measure_type_detailed_defense="Advanced",
-        per_mode_detailed="PerGame",
-        timeout=60,
-    ).get_data_frames()[0]
-    time.sleep(0.7)
+def fetch_player_ratings_from_server(
+    season: str | None = None,
+    backend_url: str = BACKEND_URL,
+) -> tuple[pd.DataFrame, dict[str, list[str]]]:
+    params = {}
+    if season:
+        params["season"] = season
 
-    cols = [
-        "PLAYER_ID",
-        "PLAYER_NAME",
-        "TEAM_ABBREVIATION",
+    resp = requests.get(
+        f"{backend_url}/api/v1/basketball/players", params=params, timeout=15
+    )
+    resp.raise_for_status()
+    rows = resp.json()
+
+    if not rows:
+        return pd.DataFrame(), {}
+
+    df = pd.DataFrame(rows).rename(
+        columns={
+            "nba_player_id": "PLAYER_ID",
+            "player_name": "PLAYER_NAME",
+            "team_short_code": "TEAM_ABBREVIATION",
+            "gp": "GP",
+            "min": "MIN",
+            "off_rating": "OFF_RATING",
+            "def_rating": "DEF_RATING",
+            "net_rating": "NET_RATING",
+            "pie": "PIE",
+            "usg_pct": "USG_PCT",
+        }
+    )
+
+    numeric_cols = [
         "GP",
         "MIN",
         "OFF_RATING",
@@ -96,10 +261,9 @@ def fetch_player_ratings(season: str = "2026-27") -> pd.DataFrame:
         "PIE",
         "USG_PCT",
     ]
-    df = df[cols].copy()
+    for col in numeric_cols:
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
 
-    # Pomijamy osoby, które rozegrały osoby "3 świetne minuty" aby nie zanieczyścić danych
-    # Aby osoba liczyła się do danych musi mięc rozegrane 3 gry i co najmniej 10 minut
     small_sample = (df["MIN"] < 10.0) | (df["GP"] < 3)
     df.loc[small_sample, "PIE"] = df.loc[small_sample, "PIE"].clip(upper=0.10)
 
@@ -107,7 +271,15 @@ def fetch_player_ratings(season: str = "2026-27") -> pd.DataFrame:
     df["PLAYER_RATING"] = (df["PIE"] * 100 * 0.6 + (df["NET_RATING"] + 15) * 0.4) * (
         df["MIN"] / 36.0
     )
-    return df
+
+    out_statuses = {"OUT", "SUSPENSION", "DOUBTFUL"}
+    missing_by_team: dict[str, list[str]] = {}
+    if "injury_status" in df.columns:
+        injured = df[df["injury_status"].isin(out_statuses)]
+        for team_code, group in injured.groupby("TEAM_ABBREVIATION"):
+            missing_by_team[str(team_code).upper()] = group["PLAYER_NAME"].tolist()
+
+    return df, missing_by_team
 
 
 def calculate_missing_penalty(
@@ -222,48 +394,69 @@ def update_elo_single_game(
     return elo
 
 
-def sync_elo(
-    finished_games: pd.DataFrame,
+def sync_elo_from_server(
     elo_path: str = "models/current_elo.json",
+    finished_matches: list[dict] | None = None,
+    backend_url: str = BACKEND_URL,
 ) -> dict[str, float]:
-    # Wczytujemy plik z obecnymi elo i uzupełniamy go o zakończone mecze
     path = Path(elo_path)
-    state = json.loads(path.read_text(encoding="utf-8"))
+    if path.exists():
+        state = json.loads(path.read_text(encoding="utf-8"))
+    else:
+        state = {
+            "last_season": None,
+            "last_synced_date": None,
+            "processed_server_match_ids": [],
+            "ratings": {},
+        }
 
-    ratings: dict[str, float] = state["ratings"]
-
-    # Z uwagi na to jak zapisane są mecze w NBA (str z wiodącymi zerami) musimy się uchronić przed ich stratą
-    processed_ids = {str(gid).zfill(10) for gid in state.get("processed_game_ids", [])}
+    ratings: dict[str, float] = state.get("ratings", {})
     last_season = state.get("last_season")
+    last_synced_date = state.get("last_synced_date")
+    processed_server_ids = set(state.get("processed_server_match_ids", []))
 
-    finished_games = finished_games.copy()
-    finished_games["GAME_ID"] = finished_games["GAME_ID"].astype(str).str.zfill(10)
+    if finished_matches is None:
+        finished_matches = fetch_matches_from_server(
+            status="FINISHED",
+            date_from=last_synced_date,
+            backend_url=backend_url,
+        )
 
-    new_games = finished_games[
-        ~finished_games["GAME_ID"].isin(processed_ids)
-    ].sort_values("GAME_DATE")
+    finished_sorted = sorted(finished_matches, key=lambda m: (m["match_date"], m["id"]))
 
-    if new_games.empty:
-        return ratings
+    updated = False
+    for m in finished_sorted:
+        if m.get("home_score") is None or m.get("away_score") is None:
+            continue
+        if m["id"] in processed_server_ids:
+            continue
+        if last_synced_date and m["match_date"] <= last_synced_date:
+            processed_server_ids.add(m["id"])
+            updated = True
+            continue
 
-    for row in new_games.itertuples():
-        if last_season and row.SEASON_YEAR != last_season:
+        if last_season and m["season"] != last_season:
             for team, rating in ratings.items():
                 ratings[team] = 0.75 * rating + 375.0
-        last_season = row.SEASON_YEAR
+        last_season = m["season"]
 
         ratings = update_elo_single_game(
             elo=ratings,
-            home_team=row.TEAM_ABBREVIATION_HOME,
-            away_team=row.TEAM_ABBREVIATION_AWAY,
-            home_won=bool(row.PTS_HOME > row.PTS_AWAY),
+            home_team=resolve_team_abbr(m["home_name"]),
+            away_team=resolve_team_abbr(m["away_name"]),
+            home_won=(m["home_score"] > m["away_score"]),
         )
-        processed_ids.add(row.GAME_ID)
+        processed_server_ids.add(m["id"])
+        last_synced_date = m["match_date"]
+        updated = True
 
-    state["ratings"] = ratings
-    state["last_season"] = last_season
-    state["processed_game_ids"] = list(processed_ids)
-    path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    if updated:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        state["ratings"] = ratings
+        state["last_season"] = last_season
+        state["last_synced_date"] = last_synced_date
+        state["processed_server_match_ids"] = sorted(processed_server_ids)
+        path.write_text(json.dumps(state, indent=2), encoding="utf-8")
 
     return ratings
 
@@ -279,7 +472,7 @@ def prepare_training_data(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str], di
     # - czy gra dzień po dniu
     # Nadal chroniąć się przed utratą informacji z game_id
     df["GAME_ID"] = df["GAME_ID"].astype(str).str.zfill(10)
-    df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"])
+    df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"]).dt.tz_localize(None)
     df = df.sort_values(["TEAM_ID", "GAME_DATE"]).reset_index(drop=True)
 
     df["IS_HOME"] = df["MATCHUP"].str.contains("vs.").astype(int)
@@ -377,13 +570,15 @@ def build_matchup_features(
 ) -> tuple[pd.Series, dict[str, np.ndarray]]:
     # Zmeiniamy na typ danych na datę i normalizujemy
     target_date = (
-        pd.to_datetime(match_date) if match_date else pd.Timestamp.today().normalize()
+        pd.to_datetime(match_date).tz_localize(None)
+        if match_date
+        else pd.Timestamp.today().normalize()
     )
     teams = {home_team.upper(), away_team.upper()}
 
     # Filtrujemy od razu 2 drużyny zamiast kopiować i parsować całą tabelę
     sub_df = df[df["TEAM_ABBREVIATION"].isin(teams)].copy()
-    sub_df["GAME_DATE"] = pd.to_datetime(sub_df["GAME_DATE"])
+    sub_df["GAME_DATE"] = pd.to_datetime(sub_df["GAME_DATE"]).dt.tz_localize(None)
 
     # Bierzemy mecze przed datą meczu aby uniknąć wycieku danych
     sub_df = sub_df[sub_df["GAME_DATE"] < target_date].sort_values("GAME_DATE")
@@ -454,87 +649,64 @@ def build_matchup_features(
     return pd.Series(features), cov_matrices
 
 
-# Zapis danych lokalnych
-def save_local_data(
-    raw_games_df: pd.DataFrame,
-    players_df: pd.DataFrame,
-    games_train_df: pd.DataFrame,
-    feature_cols: list[str],
-    current_elo: dict[str, float],
-    data_dir: str = "data",
-) -> None:
-    out_dir = Path(data_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+def load_server_data(
+    player_season: str | None = None,
+    elo_path: str = "models/current_elo.json",
+    lookback_days: int = 760,
+    forecast_days: int = 7,
+    backend_url: str = BACKEND_URL,
+) -> dict:
+    # Pobiera z serwera tylko świeże dane potrzebne do predykcji:
+    # - mecze z ostatnich `lookback_days` dni (do aktualizacji lokalnego Elo i EWM5/EWM15),
+    # - statystyki i kontuzje graczy,
+    # - nadchodzące mecze SCHEDULED.
 
-    raw_games_df.to_parquet(out_dir / "raw_team_logs.parquet", index=False)
-    players_df.to_parquet(out_dir / "player_ratings.parquet", index=False)
-    games_train_df.to_parquet(out_dir / "games_train.parquet", index=False)
-
-    (out_dir / "feature_cols.json").write_text(
-        json.dumps(feature_cols, indent=2), encoding="utf-8"
+    # Wyliczenie daty dla odpowiedniego formatu dla Rusta
+    date_from = (pd.Timestamp.now("UTC") - pd.Timedelta(days=lookback_days)).isoformat()
+    date_to = (pd.Timestamp.now("UTC") + pd.Timedelta(days=forecast_days)).isoformat()
+    recent_finished = fetch_matches_from_server(
+        status="FINISHED",
+        date_from=date_from,
+        backend_url=backend_url,
     )
-    elo_state = {
-        "last_season": str(games_train_df["SEASON_YEAR"].iloc[-1]),
-        "processed_game_ids": sorted(
-            games_train_df["GAME_ID"].astype(str).str.zfill(10).tolist()
-        ),
-        "ratings": current_elo,
-    }
-    (out_dir / "current_elo.json").write_text(
-        json.dumps(elo_state, indent=2), encoding="utf-8"
+    current_elo = sync_elo_from_server(
+        elo_path=elo_path,
+        finished_matches=recent_finished,
+        backend_url=backend_url,
     )
-    print("Zapisano lokalne pliki")
-
-
-# Odczyt danych lokalnych
-def load_local_data(data_dir: str = "data") -> dict:
-    in_dir = Path(data_dir)
-    raw_games_df = pd.read_parquet(in_dir / "raw_team_logs.parquet")
-    raw_games_df["GAME_ID"] = raw_games_df["GAME_ID"].astype(str).str.zfill(10)
-
-    players_df = pd.read_parquet(in_dir / "player_ratings.parquet")
-    games_train_df = pd.read_parquet(in_dir / "games_train.parquet")
-    feature_cols = json.loads(
-        (in_dir / "feature_cols.json").read_text(encoding="utf-8")
+    raw_games_df = fetch_nba_info_from_server(finished_matches=recent_finished)
+    players_df, missing_by_team = fetch_player_ratings_from_server(
+        season=player_season, backend_url=backend_url
     )
-    elo_state = json.loads((in_dir / "current_elo.json").read_text(encoding="utf-8"))
+    scheduled_matches = fetch_matches_from_server(
+        status="SCHEDULED",
+        date_from=pd.Timestamp.now("UTC").isoformat(),
+        date_to=date_to,
+        backend_url=backend_url,
+    )
 
     return {
         "raw_games": raw_games_df,
         "players": players_df,
-        "games_train": games_train_df,
-        "feature_cols": feature_cols,
-        "elo_state": elo_state,
+        "missing_by_team": missing_by_team,
+        "current_elo": current_elo,
+        "scheduled_matches": scheduled_matches,
     }
 
 
 if __name__ == "__main__":
-    data_path = Path("data/raw_team_logs.parquet")
-
-    if not data_path.exists():
-        df_raw = fetch_nba_info(start_year=2018, end_year=2026)
-        df_players = fetch_player_ratings(season="2026-27")
-        games_df, feature_cols, current_elo = prepare_training_data(df_raw)
-        save_local_data(df_raw, df_players, games_df, feature_cols, current_elo)
-    else:
-        local = load_local_data()
-        df_raw = local["raw_games"]
-        df_players = local["players"]
-        games_df = local["games_train"]
-        feature_cols = local["feature_cols"]
-        current_elo = local["elo_state"]["ratings"]
-
-    print("Wymiary tabeli treningowej:", games_df.shape)
-    print("Liczba cech wejściowych (feature_cols):", len(feature_cols))
-    print("Liczba braków (NaN) w zbiorze:", int(games_df.isna().sum().sum()))
-
-    # Test zgodności kolumn między treningiem a predykcją:
-    feats, covs = build_matchup_features(
-        df=df_raw,
-        current_elo=current_elo,
-        home_team="NYK",
-        away_team="SAS",
-        players_df=df_players,
-        match_date="2026-12-02",
-    )
-    assert set(feats.index) == set(feature_cols), "Niezgodność kolumn!"
+    data = load_server_data()
+    if data["scheduled_matches"]:
+        first_match = data["scheduled_matches"][0]
+        h_abbr = resolve_team_abbr(first_match["home_name"])
+        a_abbr = resolve_team_abbr(first_match["away_name"])
+        feats, _ = build_matchup_features(
+            df=data["raw_games"],
+            current_elo=data["current_elo"],
+            home_team=h_abbr,
+            away_team=a_abbr,
+            players_df=data["players"],
+            missing_home=data["missing_by_team"].get(h_abbr, []),
+            missing_away=data["missing_by_team"].get(a_abbr, []),
+            match_date=first_match["match_date"],
+        )

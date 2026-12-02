@@ -1,4 +1,3 @@
-import optuna
 import pandas as pd
 from sklearn.metrics import accuracy_score, brier_score_loss, log_loss
 from xgboost import XGBClassifier
@@ -10,9 +9,6 @@ from sklearn.calibration import CalibratedClassifierCV
 from sklearn.frozen import FrozenEstimator
 from prepare_data import fetch_nba_info_from_server, prepare_training_data
 
-# Mute logów optuny bo bardzo długie (poza warningami i błędami)
-optuna.logging.set_verbosity(optuna.logging.WARNING)
-
 
 # Funkcja do optymalizacji hiperparametrów za pomocą Optuny
 def tune_hyperparameters(
@@ -20,6 +16,10 @@ def tune_hyperparameters(
     y_train: pd.Series,
     n_trials: int = 50,
 ) -> dict:
+    import optuna
+
+    # Mute logów optuny bo bardzo długie (poza warningami i błędami)
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
     # TimeSeriesSplit gwarantuje że przy cross validacji trenujemy na starszych meczach
     tscv = TimeSeriesSplit(n_splits=5)
 
@@ -61,6 +61,7 @@ def train_model(
     current_elo: dict[str, float] | None = None,
     model_dir: str = "models",
     tune: bool = True,
+    processed_server_match_ids: list[int] | None = None,
 ) -> tuple[CalibratedClassifierCV, dict]:
     # Podział chronologiczny bez losowania, żeby uniknąć data leakage
     # (68% trening, 12% kalibracja prawdopodobieństw, 20% test)
@@ -148,7 +149,7 @@ def train_model(
         elo_state = {
             "last_season": str(games["SEASON_YEAR"].iloc[-1]),
             "last_synced_date": last_game_date.isoformat(),
-            "processed_server_match_ids": [],
+            "processed_server_match_ids": sorted(processed_server_match_ids or []),
             "ratings": current_elo,
         }
         (out_dir / "current_elo.json").write_text(

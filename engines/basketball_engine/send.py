@@ -44,7 +44,7 @@ def send_prediction_to_backend(
     }
 
     resp = requests.post(
-        f"{backend_url}/api/v1/predictions",
+        f"{backend_url.rstrip('/')}/api/v1/predictions",
         json=payload,
         timeout=10,
     )

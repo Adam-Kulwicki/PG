@@ -191,7 +191,7 @@ def fetch_matches_from_server(
 ) -> list[dict]:
     all_matches = []
     offset = 0
-    limit = 5000
+    limit = 1000
 
     while True:
         params: dict[str, str | int] = {
@@ -212,10 +212,11 @@ def fetch_matches_from_server(
         resp.raise_for_status()
         batch = resp.json()
 
-        all_matches.extend(batch)
-        if len(batch) < limit:
+        if not batch:
             break
-        offset += limit
+
+        all_matches.extend(batch)
+        offset += len(batch)
 
     return all_matches
 

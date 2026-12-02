@@ -106,7 +106,7 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 * **Backend & Giełda Zakładów:** Rust (Edition 2021), `axum` 0.8 (REST + WebSockets), `tokio`, `sqlx` 0.9, `argon2` (Argon2id), `jsonwebtoken` (JWT `HS256`), `rust_decimal`, `reqwest` (z obsługą dekompresji `gzip`/`deflate`/`brotli`), `zip` (rozpakowywanie archiwów Kaggle), `tower-http`, `tracing` + `tracing-appender` (dzienne logi plikowe), `utoipa` + `utoipa-swagger-ui` (OpenAPI 3 + Swagger UI `/docs` z autoryzacją Bearer).
 * **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query, serwowane przez Nginx 1.27 z reverse proxy dla REST API (`/api/`, `/health`, `/docs`, `/api-docs/`) oraz WebSocket (`/ws/`).
 * **Baza danych:** PostgreSQL 16 (relacyjny rdzeń + polimorficzne szczegóły dyscyplin i metryki w `JSONB` z indeksami `GIN`).
-* **Silniki predykcyjne & Agenci AI:** Docelowo niezależne serwisy / skrypty komunikujące się z backendem przez HTTP REST (`/api/v1/...`) oraz WebSocket (`/ws/agent`). Obecnie w `engines/` znajdują się moduły Pythona: przygotowanie cech NBA (`pandas`, `nba_api`) oraz lokalny silnik Elo dla CS2 (biblioteka standardowa Pythona z oceną Brier Score i Log Loss; integracja z API backendu jest zaplanowana w `dataloader.py`).
+* **Silniki predykcyjne & Agenci AI:** Docelowo niezależne serwisy / skrypty komunikujące się z backendem przez HTTP REST (`/api/v1/...`) oraz WebSocket (`/ws/agent`). Obecnie w `engines/` znajdują się moduły Pythona: przygotowanie cech NBA (`pandas`, `nba_api`) oraz lokalny silnik Elo dla CS2 (biblioteka standardowa Pythona z oceną Brier Score i Log Loss; integracja z API backendu jest zaplanowana w `dataloader.py`) oraz silnik tenisowy `tennis_engine` (`XGBoost` + kalibracja Platta + Elo nawierzchniowe z pełnym przepływem `PostgreSQL -> predykcje -> POST /api/v1/predictions`).
 * **Konteneryzacja i CI/CD:** Docker (multi-stage build), Docker Compose, GitHub Actions (`backend-check.yml` / `frontend-check.yml` – walidacja PR; `backend-build.yml` / `frontend-build.yml` – budowanie i publikacja obrazów Multi-Arch dla `linux/amd64` i `linux/arm64` do `ghcr.io` po `push`/mergu na `dev`/`prod`).
 
 ---
@@ -135,7 +135,9 @@ Docelowo platforma obsługuje **5 dyscyplin sportowych**. Obecny stan integracji
 ├── engines/                     # Silniki predykcyjne ML i przygotowanie cech
 │   ├── basketball_engine/
 │   │   └── prepare_data.py      # Ekstrakcja statystyk NBA, rolling EWM, Elo i kar za absencje
-│   └── counter_strike_engine/   # Silnik Elo dla CS2 z modułami core, training, evaluation, runtime i tests
+│   ├── counter_strike_engine/   # Silnik Elo dla CS2 z modułami core, training, evaluation, runtime i tests
+│   ├── football_engine/         # Modele predykcyjne dla piłki nożnej (Poisson + CatBoost)
+│   └── tennis_engine/           # Silnik XGBoost dla tenisa (extract, prepare_data, train, send + artefakty models/)
 └── docker-compose.yml           # Orkiestracja bazy PostgreSQL 16, backendu i frontendu (wolumeny ./logs, ./data)
 ```
 

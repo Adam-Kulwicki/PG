@@ -3,7 +3,6 @@ import pandas as pd
 import requests
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:3000")
-# TODO: Poprawienie plików i branie informacji z serwera a nie lokalnych plikow
 
 
 # Wysyłanie do backendu wyniku

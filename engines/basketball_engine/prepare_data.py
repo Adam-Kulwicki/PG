@@ -191,7 +191,7 @@ def fetch_matches_from_server(
 ) -> list[dict]:
     all_matches = []
     offset = 0
-    limit = 5000
+    limit = 1000
 
     while True:
         params: dict[str, str | int] = {
@@ -212,10 +212,11 @@ def fetch_matches_from_server(
         resp.raise_for_status()
         batch = resp.json()
 
-        all_matches.extend(batch)
-        if len(batch) < limit:
+        if not batch:
             break
-        offset += limit
+
+        all_matches.extend(batch)
+        offset += len(batch)
 
     return all_matches
 
@@ -415,10 +416,16 @@ def sync_elo_from_server(
     last_synced_date = state.get("last_synced_date")
     processed_server_ids = set(state.get("processed_server_match_ids", []))
 
+    cutoff_date = None
+    if last_synced_date:
+        cutoff_date = (
+            pd.to_datetime(last_synced_date, utc=True) - pd.Timedelta(hours=48)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     if finished_matches is None:
         finished_matches = fetch_matches_from_server(
             status="FINISHED",
-            date_from=last_synced_date,
+            date_from=cutoff_date,
             backend_url=backend_url,
         )
 
@@ -430,7 +437,7 @@ def sync_elo_from_server(
             continue
         if m["id"] in processed_server_ids:
             continue
-        if last_synced_date and m["match_date"] <= last_synced_date:
+        if cutoff_date and m["match_date"] <= cutoff_date:
             processed_server_ids.add(m["id"])
             updated = True
             continue

@@ -1,27 +1,29 @@
 # CS Prediction Engine
 
-Silnik predykcyjny meczów Counter-Strike 2 oparty na systemie rankingowym Elo. Projekt pozwala pobierać historię z backendu PG, oceniać i stroić Elo na lokalnym CSV oraz generować prognozy dla przyszłych meczów z aktualnego terminarza PG.
+Silnik prognozuje wyniki meczów Counter-Strike 2 w projekcie PG. Agent wykorzystuje Elo do bieżących prognoz. Tryb badawczy porównuje modele na historycznych meczach CS2.
 
 ## Zaimplementowane funkcjonalności
 
-- **Import danych historycznych** – pobieranie zakończonych meczów CS2 przez REST API backendu PG, z paginacją, walidacją i zapisem do CSV.
-- **Klasyczne Elo** – każda nowa drużyna zaczyna z ratingiem 1500. Rating jest aktualizowany po udostępnieniu wyniku meczu (domyślnie K = 32).
-- **Rating decay** – podczas nieaktywności rating drużyny stopniowo zbliża się do 1500. Okres półtrwania jest konfigurowalny.
-- **Score margin** – przewaga w liczbie wygranych map wpływa na wielkość zmiany ratingu, np. przy domyślnej wadze 0,5 wynik 2:0 powoduje o 25% większą zmianę niż 2:1 przy tych samych ratingach i zwycięzcy.
-- **Forma drużyny** – korekta prognozy na podstawie ostatnich N meczów i różnicy pomiędzy rzeczywistymi wynikami a oczekiwaniami klasycznego Elo.
-- **Backtesting** – chronologiczne odtwarzanie historii. Prognozy powstają w momencie rozpoczęcia meczu, a ratingi są aktualizowane dopiero po udostępnieniu wyniku, co ogranicza ryzyko wykorzystania przyszłych wyników. Gdy czas dostępności wyniku nie jest znany, symulacja korzysta z jawnie oznaczonego przybliżenia.
-- **Ocena modeli** – porównanie klasycznego Elo, Elo z zanikiem ratingu, prognozy 50/50 i opcjonalnie wariantu rozszerzonego o formę lub przewagę map.
-- **Raportowanie** – zapis prognoz do CSV oraz wyświetlanie metryk Brier score i log loss w terminalu.
-- **Optymalizacja hiperparametrów** – porównywanie konfiguracji Elo na chronologicznym okresie walidacyjnym, wybór najlepszej konfiguracji i ocena na późniejszym okresie testowym. Wyniki eksperymentu obejmują również accuracy oraz Brier skill score.
-- **Eksperymenty ML** – przygotowanie przedmeczowych cech oraz porównanie Elo, regresji logistycznej, Random Forest i XGBoost na tych samych meczach.
-- **Lokalne prognozy nowych meczów** – trening na wynikach znanych przed zadaną chwilą, zapis stanu Elo i odczyt terminarza CS2 z PG. Wyniki prognoz można zapisać jako CSV lub JSON.
-- **Aktualizacja i monitoring** – cykliczna synchronizacja wyników z PG, przyrostowa aktualizacja Elo i ocena prognoz zapisanych przed rzeczywistymi meczami.
-- **Testy automatyczne** – weryfikacja obliczeń Elo, metryk, chronologii, wyboru hiperparametrów i zgodności z wcześniejszym raportowaniem.
+### Bieżące prognozy w PG
+
+- Import zakończonych meczów i pobieranie terminarza z REST API PG.
+- Trening, zapis i odczyt stanu Elo. Stan obejmuje ratingi, konfigurację, formę i historię przetworzonych wyników.
+- Obliczanie prawdopodobieństw oraz kursów bez marży. Prognozy można zapisać do CSV lub JSON. Publikacja w PG wysyła prawdopodobieństwa.
+- Agent aktualizuje ratingi po udostępnieniu wyników, obsługuje korekty i odkłada prognozy do archiwum SQLite. Monitoring ocenia prognozy po rozstrzygnięciu spotkań.
+
+### Eksperymenty
+
+- Chronologiczny backtest klasycznego i zoptymalizowanego Elo. Warianty Elo mogą uwzględniać zanik ratingu, przewagę map i formę.
+- Generowanie cech przedmeczowych oraz trening regresji logistycznej, Random Forest i XGBoost w dwóch wariantach, z cechami Elo lub pełnym zestawem cech.
+- Wybór hiperparametrów na walidacji, wspólne mecze testowe, zapis i odczyt klasyfikatorów oraz raporty metryk i kalibracji.
+- Makefile do konfiguracji środowiska, odtwarzania eksperymentów, uruchamiania testów i lokalnej pracy z agentem.
 
 ## Struktura modułu
 
 ```text
 counter_strike_engine/
+├── .dockerignore
+├── Dockerfile
 ├── __init__.py
 ├── Makefile
 ├── README.md
@@ -64,6 +66,11 @@ counter_strike_engine/
 
 | Plik | Opis |
 | --- | --- |
+| `Makefile` | Środowisko, eksperymenty, testy i lokalne uruchamianie Elo. |
+| `requirements-ml.txt` | Przypięte wersje zależności eksperymentów ML. |
+| `Dockerfile`, `.dockerignore` | Obraz agenta Elo i pliki wyłączone z kontekstu budowania. |
+| `__init__.py` w pakietach | Definicje pakietów Pythona. |
+| `data/` | Lokalne dane i artefakty uruchomień. |
 | `dataloader.py` | Pobieranie i walidacja historii meczów z API backendu PG oraz eksport do CSV. |
 | `features.py` | Cechy drużyn obliczone przy odtwarzaniu znanych wyników oraz zapis zbioru ML do CSV. |
 | `core/elo.py` | Obliczanie prawdopodobieństwa wygranej, aktualizacja ratingów, zanik ratingu i korekta formy. |
@@ -80,19 +87,21 @@ counter_strike_engine/
 | `runtime/agent.py` | Cykliczna aktualizacja, generowanie i archiwizacja prognoz, opcjonalna publikacja przez REST. |
 | `evaluation/monitor.py` | Archiwum SQLite i raport skuteczności prognoz przedmeczowych. |
 | `tests/test_optimize.py` | Automatyczne testy jednostkowe, integracyjne i regresyjne modelu, metryk oraz procesu optymalizacji. |
+| `tests/test_features.py`, `tests/test_ml.py` | Chronologia cech i podziału, symetria, obsługa braków, zapis i odczyt modeli oraz wspólny zbiór testowy. |
 | `tests/test_live.py` | Testy zapisu i odczytu stanu, granic czasowych treningu, prognoz oraz kursów i eksportu. |
 | `tests/test_update.py`, `tests/test_agent.py`, `tests/test_monitor.py` | Testy chronologii aktualizacji, awarii, restartu, archiwum i oceny prognoz. |
 
 ### Jak moduły współpracują
 
-- **Trening i backtest**. `dataloader.py` zapisuje historię w `data/`. `training/train.py` oraz `training/optimize.py` korzystają z chronologicznego odtwarzania zdarzeń w `evaluation/replay.py` i ze stanu Elo z `core/model.py`. Optymalizator zapisuje wybraną konfigurację w `best_params.json`, a trening tworzy `model_state.json` z ratingami.
-- **Bieżące prognozy**. `runtime/agent.py` najpierw aktualizuje stan przez `runtime/update.py`, potem liczy prognozy przez `runtime/predict.py`. `evaluation/monitor.py` zapisuje je w SQLite i ocenia po rozstrzygnięciu meczów. Opcjonalna publikacja do PG następuje po zapisie w archiwum.
+- **Elo.** `dataloader.py` zapisuje historię. `evaluation/replay.py` odtwarza ją z użyciem `core/model.py`. `training/optimize.py` zapisuje wybraną konfigurację, a `training/train.py` buduje z niej stan ratingów.
+- **ML.** `features.py` przygotowuje zbiór z tego samego mechanizmu replay. `training/experiment.py` zapisuje klasyfikatory przez `core/ml.py` i generuje porównanie przez `evaluation/ml_report.py`.
+- **Agent.** `runtime/update.py` synchronizuje wyniki, `runtime/predict.py` liczy prognozy, a `evaluation/monitor.py` archiwizuje i ocenia prognozy. Publikacja, gdy jest włączona, następuje po zapisie w archiwum.
 
 ## Wymagania
 
-- Python 3.9 lub nowszy.
-- Elo, replay, agent i generowanie cech działają z biblioteką standardową Pythona.
-- Eksperyment ML korzysta z osobnych zależności opisanych w sekcji [Eksperyment z modelami ML](#eksperyment-z-modelami-ml).
+- Do pracy z Makefile użyj GNU Make oraz Pythona z modułem `venv`. Benchmark wykonano na Pythonie 3.12. Tej samej wersji używa obraz agenta.
+- Elo, eksport danych, generowanie cech i agent korzystają z biblioteki standardowej. `make setup` instaluje dodatkowo NumPy, scikit-learn, XGBoost i Matplotlib z `requirements-ml.txt`. Na Linuksie x86-64 plik wybiera `xgboost-cpu`.
+- Pobieranie danych, `predict` i agent wymagają backendu PG z danymi CS2. Backtest, trening z CSV i eksperymenty działają offline po przygotowaniu środowiska i wejść.
 
 ## Format danych wejściowych
 
@@ -104,55 +113,139 @@ match_id,starts_at,result_available_at,team_a_id,team_b_id,winner_team_id,maps_w
 2,2026-01-02T12:00:00Z,2026-01-02T14:00:00Z,team_a,team_b,team_b,1,2
 ```
 
-Identyfikator meczu musi być unikalny, daty muszą zawierać strefę czasową, a wynik musi być dostępny po rozpoczęciu meczu. Kolumny `maps_won_a` i `maps_won_b` są opcjonalne; umożliwiają użycie mechanizmu score margin. Dataloader zapisuje dodatkowo `season`, `game_version` i `result_time_source`. Ostatnia kolumna wskazuje, czy czas dostępności wyniku pochodzi z API (`reported`), czy jest szacowany (`estimated`).
+Identyfikator meczu musi być unikalny, daty muszą zawierać strefę czasową, a wynik musi być dostępny po rozpoczęciu meczu. Opcjonalne kolumny `maps_won_a` i `maps_won_b` umożliwiają uwzględnienie przewagi map. Dataloader zapisuje dodatkowo `season`, `game_version` i `result_time_source`. Ostatnia kolumna wskazuje, czy czas dostępności wyniku pochodzi z API (`reported`), czy jest szacowany (`estimated`).
 
 ## Uruchamianie
 
-Poniższe przykłady uruchamiaj z katalogu `engines/` w repozytorium PG. Dataloader i predict wymagają dostępu do backendu zawierającego mecze CS2. Replay, report, optimize i train działają offline. Testy automatyczne korzystają z własnych danych.
-
-Z głównego katalogu PG dodaj `engines.` na początku nazwy modułu i `engines/` na początku ścieżek do danych. Na przykład pomoc agenta wyświetlisz poleceniem `python3 -m engines.counter_strike_engine.runtime.agent --help`.
+Polecenia poniżej uruchamiaj z głównego katalogu repozytorium PG. Jeśli jesteś już w `engines/counter_strike_engine`, pomiń `-C engines/counter_strike_engine` w poleceniach Make. Ścieżki względne przekazane do Make odnoszą się do katalogu roboczego po zastosowaniu `-C`.
 
 ### Polecenia Makefile
 
-Z głównego katalogu PG uruchom poniższe polecenia. W katalogu `engines/counter_strike_engine` wystarczy samo `make` z nazwą celu. Do odtworzenia benchmarku przygotuj `data/history_test.csv` oraz `data/best_params.json` z zapisanym eksperymentem Elo.
-
 ```bash
+make -C engines/counter_strike_engine setup PYTHON3=python3.12
 make -C engines/counter_strike_engine help
-make -C engines/counter_strike_engine setup
-make -C engines/counter_strike_engine stats
-make -C engines/counter_strike_engine backtest
-make -C engines/counter_strike_engine experiment
-make -C engines/counter_strike_engine report
 make -C engines/counter_strike_engine test
 ```
 
-| Cel | Działanie |
+`setup` tworzy środowisko i instaluje zależności, gdy brakuje znacznika instalacji `.requirements-ml` lub zmienił się `requirements-ml.txt`. `experiment` i `test` uruchamiają `setup` automatycznie. Cele Elo i generowania cech w razie potrzeby tworzą samo środowisko.
+
+| Cel | Działanie i pliki wynikowe |
 | --- | --- |
-| `setup` | Przygotowuje środowisko w `data/ml/.venv` i instaluje zależności z `requirements-ml.txt`. Kolejne uruchomienia korzystają z zapisu instalacji do czasu zmiany pliku zależności. |
-| `stats` | Wyświetla liczbę unikalnych meczów oraz zakresy okresów według czasu startu. |
-| `backtest` | Odtwarza optymalizację Elo z siatką i metryką zapisanymi w `best_params.json`. |
-| `optimize` | Uruchamia optymalizację Elo z domyślną siatką lub opcjami przekazanymi w `OPTIMIZE_FLAGS`. Wynik zapisuje osobno. |
-| `features` | Wylicza i zapisuje cechy z użyciem klasycznego Elo K=32. |
-| `experiment` | Generuje cechy, odtwarza benchmark Elo i zestawia 50/50, oba Elo oraz cztery warianty ML na wspólnych ID meczów. |
-| `report`, `plot` | Wyświetla tabelę siedmiu modeli lub otwiera wykres kalibracji z raportu ML. Narzędzie do otwierania wykresu można ustawić przez `OPEN`. |
-| `train` | Trenuje stan Elo do prognozowania. Opcjonalne `AS_OF` wskazuje chwilę odcięcia dostępnych wyników. |
-| `predict` | Wyświetla prognozy Elo na podstawie stanu ze wskazanej instancji PG. |
-| `agent` | Wykonuje jeden cykl z `--dry-run`. Aktualizuje lokalny stan i archiwum SQLite. |
-| `test` | Uruchamia cały zestaw testów silnika, łącznie z testami ML. |
+| `help` | Cel domyślny. Wyświetla listę poleceń. |
+| `setup` | Przygotowuje środowisko `VENV` i znacznik instalacji. |
+| `stats` | Wyświetla liczbę unikalnych meczów i zakresy dat startu w każdym okresie. |
+| `backtest` | Odtwarza optymalizację Elo według siatki i metryki z `BEST_PARAMS`. Zapisuje `history.csv`, `optimization_results.csv` i `best_params.json` w `backtest/`. |
+| `optimize` | Uruchamia optymalizację Elo z domyślną siatką lub `OPTIMIZE_FLAGS`. Zapisuje kopię historii, ranking CSV i konfigurację JSON w `optimize/`. |
+| `features` | Wylicza cechy z użyciem klasycznego Elo `K=32`. Zapisuje `history.csv`, `classic_elo.json`, `features.csv` i `features.meta.json` w `features/`. |
+| `experiment` | Generuje cechy, odtwarza benchmark Elo i sprawdza zgodność ID meczów testowych. Zapisuje dane, optymalizację Elo i tabelę siedmiu modeli w `experiment/`, a szczegóły ML w `experiment/ml/`. |
+| `report` | Wyświetla `experiment/report.md` z wybranego przebiegu. |
+| `plot` | Otwiera `experiment/ml/calibration.png` z krzywymi klasycznego Elo i czterech wariantów ML. |
+| `train` | Trenuje Elo na wynikach dostępnych przed `AS_OF` i zapisuje `MODEL_STATE`. Ścieżka powinna prowadzić do nowego pliku. |
+| `predict` | Pobiera terminarz z `API_URL` i wyświetla prognozy z `MODEL_STATE`. Do eksportu użyj modułu `runtime.predict`. |
+| `agent` | Wykonuje jeden cykl `--no-bootstrap --dry-run --once`. Wymaga istniejącego stanu. Aktualizuje go i zapisuje prognozy w `MONITOR_DB`. |
+| `test` | Uruchamia cały zestaw `unittest`, w tym testy ML. |
 
-Domyślne `VALIDATION_FROM=2025-07-01T00:00:00Z` i `TEST_FROM=2026-01-01T00:00:00Z` odpowiadają zapisanej optymalizacji. Na historii 5832 meczów dają **3187 meczów treningowych, 588 walidacyjnych i 2057 testowych**. Cechy wykorzystują stałą konfigurację klasycznego Elo znaną przed analizowanymi meczami. Plik zoptymalizowanego Elo zawiera datę, od której jego parametry były dostępne. Użycie go bezpośrednio w generatorze cech ograniczało zbiór do 2057 wierszy. Zoptymalizowane Elo pozostaje osobnym punktem odniesienia, dobieranym na walidacji. Główna ocena z 2026 r. jest retrospektywna. Do niezależnej oceny użyj późniejszych, wcześniej nieanalizowanych spotkań.
+Ścieżki `backtest/`, `optimize/`, `features/` i `experiment/` w tabeli są podkatalogami `OUTPUT`. `experiment/ml/` zawiera `report.md`, `report.json`, `test_predictions.csv`, `calibration.png` oraz cztery klasyfikatory w `models/*.pkl`. Wybierz nowy `RUN` lub `OUTPUT`, aby zachować istniejące wyniki tego samego celu.
 
-Opcjonalne `TRAIN_FROM` ustawia najwcześniejszy dopuszczony start meczu w kopii historii do eksperymentu. Wpływa również na rozgrzewkę Elo. Granice podawaj w ISO 8601 ze strefą czasową. `HISTORY` i `BEST_PARAMS` pozwalają wskazać inne wejścia. Ścieżki względne odnoszą się do katalogu roboczego Make.
+| Parametr | Wartość domyślna i zastosowanie |
+| --- | --- |
+| `DATA_DIR`, `ML_DIR` | `data/` w katalogu silnika oraz jego podkatalog `ml/`. |
+| `PYTHON3`, `VENV` | `python3` do tworzenia środowiska oraz `$(ML_DIR)/.venv` jako jego ścieżka. `MPLCONFIGDIR` domyślnie wskazuje `matplotlib/` w tym środowisku. |
+| `RUN`, `OUTPUT` | `study_full` oraz `$(ML_DIR)/$(RUN)`. `OUTPUT` pozwala wskazać katalog wprost. |
+| `HISTORY`, `BEST_PARAMS` | `$(DATA_DIR)/history_test.csv` oraz `$(DATA_DIR)/best_params.json`. `train` odczytuje z JSON konfigurację. `backtest` i `experiment` odczytują siatkę i metrykę zapisanej optymalizacji. |
+| `TRAIN_FROM` | Pusta wartość oznacza całą historię. Data odcina wcześniejsze mecze także od rozgrzewki Elo w `stats`, `backtest`, `optimize`, `features` i `experiment`. |
+| `VALIDATION_FROM`, `TEST_FROM` | `2025-07-01T00:00:00Z` i `2026-01-01T00:00:00Z`. Początki okresów według czasu startu. Daty podawaj w ISO 8601 ze strefą czasową. |
+| `OPTIMIZE_FLAGS` | Pusta wartość oznacza domyślną siatkę i wybór według log loss. Opcje optymalizatora przekaż jako jeden argument Make. |
+| `API_URL` | `http://localhost:3000` dla `predict` i `agent`. |
+| `MODEL_STATE`, `MONITOR_DB` | `$(OUTPUT)/runtime/model_state.json` oraz `$(OUTPUT)/runtime/monitor.sqlite3`. |
+| `AS_OF` | Pusta wartość oznacza chwilę uruchomienia treningu w UTC. Odcięcie dotyczy dostępności wyników. |
+| `OPEN` | `xdg-open` do otwarcia wykresu. Możesz wskazać inne narzędzie. |
 
-Domyślny `RUN=study_full` zapisuje pliki w `data/ml/study_full/`. Wybierz inny `RUN` lub wskaż pełną ścieżkę przez `OUTPUT`, aby zachować następny przebieg obok poprzedniego. Każdy etap badawczy tworzy osobny podkatalog. Tabela porównania znajduje się w `experiment/report.md`, a pełne wyniki ML, modele oraz wykres w `experiment/ml/`.
+### Odtworzenie benchmarku 2026
+
+Umieść oryginalny eksport 5832 meczów w `data/history_test.csv`, a archiwalną konfigurację w `data/best_params.json` w katalogu silnika. Pliki w `data/` są lokalne i ignorowane przez Git. Pobierz tę samą kopię historii od zespołu. Nowy eksport z PG może zawierać dodatkowe mecze lub korekty.
 
 ```bash
-make -C engines/counter_strike_engine experiment RUN=porownanie_2026
-make -C engines/counter_strike_engine report RUN=porownanie_2026
-make -C engines/counter_strike_engine plot RUN=porownanie_2026
+make -C engines/counter_strike_engine stats
+make -C engines/counter_strike_engine experiment RUN=pelny_2026
+make -C engines/counter_strike_engine report RUN=pelny_2026
+make -C engines/counter_strike_engine plot RUN=pelny_2026
 ```
 
-Do prognoz użyj historii z tej samej bazy, do której prowadzi `API_URL`. W poniższym przykładzie `HISTORY` jest liczone od katalogu silnika, a stan i archiwum trafiają do podkatalogu `runtime/` w wybranym przebiegu.
+Do odtworzenia samego Elo użyj `make -C engines/counter_strike_engine backtest RUN=pelny_2026`. Jeśli masz oryginalny CSV i brakuje konfiguracji, uruchom `make -C engines/counter_strike_engine optimize RUN=referencja_elo`. Przekaż wtedy `BEST_PARAMS=data/ml/referencja_elo/optimize/best_params.json` do `backtest` lub `experiment`. Domyślna siatka i daty odpowiadają zapisanej optymalizacji.
+
+### Bezpośrednie uruchamianie modułów
+
+Z głównego katalogu PG używaj nazw `engines.counter_strike_engine.*`. Z katalogu `engines/` używaj `counter_strike_engine.*` i skróć ścieżki do danych o początkowe `engines/`. Każdy moduł CLI udostępnia `--help`.
+
+### Pobranie historii meczów
+
+Dataloader pobiera strony po maksymalnie 500 rekordów z `GET /api/v1/matches` z filtrami `sport=CS2` i `status=FINISHED`. Eksport obejmuje mecze z rozpoznanym zwycięzcą. Brak danych lub błąd walidacji zachowuje dotychczasowy plik. Do bieżących prognoz pobierz historię z tej samej bazy PG, z której odczytasz terminarz. Identyfikatory meczów i drużyn są lokalne dla bazy.
+
+```bash
+python3 -m engines.counter_strike_engine.dataloader \
+    --api-url http://localhost:3000 \
+    --output engines/counter_strike_engine/data/history_pg.csv \
+    --result-delay-hours 3
+```
+
+| Argument | Opis |
+| --- | --- |
+| `--api-url` | Bazowy adres PG, domyślnie `http://localhost:3000`. |
+| `--output` | Wymagana ścieżka do wynikowego CSV. |
+| `--result-delay-hours` | Opcjonalne opóźnienie wyniku względem startu. Eksport wymaga tej wartości, jeśli API pomija czas dostępności wyniku. |
+| `--date-from`, `--date-to` | Opcjonalne granice czasu rozpoczęcia. Obie są włączne i wymagają ISO 8601 ze strefą czasową. |
+
+Trzy godziny to przybliżenie użyte w eksperymencie. Lokalny PG musi mieć zaimportowane dane CS2. Do synchronizacji z PandaScore backend korzysta z `PANDASCORE_API_KEY`. [Dokumentacja backendu](../../backend/README_backend.md#get-apiv1matches)
+
+### Klasyczne Elo i warianty
+
+Klasyczne Elo używa ratingu początkowego 1500, skali 400 i `K=32`. Replay wyświetla kolejność prognoz i końcowy ranking.
+
+```bash
+python3 -m engines.counter_strike_engine.evaluation.replay \
+    engines/counter_strike_engine/data/history_test.csv
+```
+
+`--half-life-days 90` włącza zanik odchylenia ratingu od 1500, `--score-margin` zwiększa zmianę ratingu zależnie od przewagi w mapach, a `--form-window 5` uwzględnia odchylenie rzeczywistych wyników od prognoz Elo w ostatnich pięciu meczach. Te opcje są dostępne również w `evaluation.report`.
+
+### Porównanie modeli i zapis raportu
+
+```bash
+python3 -m engines.counter_strike_engine.evaluation.report \
+    engines/counter_strike_engine/data/history_test.csv \
+    --test-from 2026-01-01T00:00:00Z \
+    --half-life-days 90 --score-margin --form-window 5 \
+    --output engines/counter_strike_engine/data/replay_predictions.csv
+```
+
+`--test-from` odcina początek ocenianego okresu, a wcześniejsza historia buduje ratingi. Raport porównuje klasyczne Elo, Elo z zanikiem, prognozę 50/50 i wskazany wariant rozszerzony. Metryki trafiają do terminala, a prognozy z okresu oceny do pliku `--output`.
+
+### Optymalizacja hiperparametrów
+
+`make optimize` dobiera parametry na walidacji i ocenia wybraną konfigurację na teście. Domyślna siatka obejmuje 240 unikalnych konfiguracji.
+
+| Opcja `training.optimize` | Wartości domyślne |
+| --- | --- |
+| `--k-factors` | `16,32,48,64` |
+| `--half-life-days` | `none,60,90,180` |
+| `--score-margin-weights` | `0,0.25,0.5` |
+| `--form-windows` | `0,3,5` |
+| `--form-elo-weights` | `25,50` |
+| `--metric` | `log-loss`. Alternatywnie `brier` lub `brier-score`. |
+
+`none` wyłącza zanik, zerowa waga przewagi map wyłącza jej wpływ, a zerowe okno lub waga formy usuwa powtarzające się warianty. Do metryk walidacji wchodzą tylko mecze z wynikiem dostępnym przed początkiem testu.
+
+```bash
+make -C engines/counter_strike_engine optimize RUN=siatka_elo \
+    OPTIMIZE_FLAGS='--metric brier --k-factors 16,32'
+
+python3 -m engines.counter_strike_engine.training.optimize --help
+```
+
+Moduł przy bezpośrednim uruchomieniu wymaga `--validation-from` i `--test-from`, a wyniki można skierować do osobnych plików przez `--output` i `--best-output`. `optimization_results.csv` zawiera ranking konfiguracji na walidacji. `best_params.json` zawiera hiperparametry, metryki, daty i siatkę. Ratingi zapisuje osobno `train`.
+
+### Trening modelu i prognozy nadchodzących meczów
 
 ```bash
 make -C engines/counter_strike_engine train RUN=local_pg HISTORY=data/history_pg.csv
@@ -160,264 +253,106 @@ make -C engines/counter_strike_engine predict RUN=local_pg API_URL=http://localh
 make -C engines/counter_strike_engine agent RUN=local_pg HISTORY=data/history_pg.csv API_URL=http://localhost:3000
 ```
 
-### Pobranie historii meczów
+`train` przetwarza wyniki dostępne przed `AS_OF`. Stan JSON zawiera konfigurację, ratingi, czas aktualizacji i formę każdej drużyny, historię wyników oraz mecze kontrolne. Przy bezpośrednim uruchomieniu `training.train` granicę można podać przez `--as-of`, a ścieżki przez `--best-params` i `--output`.
+
+`predict` sprawdza mecze kontrolne, a następnie pobiera `SCHEDULED` z filtrami `sport=CS2`, `date_from`, `limit` i `offset`. Prognozuje mecze z dwiema ustalonymi drużynami, które mają się rozpocząć po chwili prognozy. Gwiazdka w tabeli oznacza drużynę z ratingiem początkowym. Kurs dziesiętny bez marży wynosi `1/p`. W razie niezgodności meczów kontrolnych trenuj na historii z bieżącej instancji PG. [REST API backendu](../../backend/README_backend.md#get-apiv1matchesid)
+
+Bezpośrednie uruchomienie pozwala wyeksportować tabelę prognoz z ID i nazwami drużyn, czasami, prawdopodobieństwami oraz kursami. Rozszerzenie `.json` lub argument `--format json` wybiera JSON.
 
 ```bash
-python3 -m counter_strike_engine.dataloader \
+python3 -m engines.counter_strike_engine.runtime.predict \
     --api-url http://localhost:3000 \
-    --output counter_strike_engine/data/history_test.csv \
-    --result-delay-hours 3
+    --model-state engines/counter_strike_engine/data/ml/local_pg/runtime/model_state.json \
+    --output engines/counter_strike_engine/data/upcoming_predictions.csv
 ```
-
-Adres `--api-url` można zastąpić adresem zdalnego backendu PG zawierającego dane CS2. Nie trzeba uruchamiać lokalnego Dockera, jeśli korzysta się ze zdalnego backendu. W przypadku lokalnej instancji bez danych CS2 może być potrzebna konfiguracja importera, w tym klucza `PANDASCORE_API_KEY`.
-
-Dataloader pobiera strony po maksymalnie 500 rekordów z endpointu `/api/v1/matches` z filtrami `sport=CS2` i `status=FINISHED`. Eksport obejmuje mecze z rozpoznanym zwycięzcą. Brak danych lub niepoprawne rekordy objęte walidacją powodują zakończenie z błędem bez zastąpienia dotychczasowego pliku.
-
-| Argument | Opis |
-| --- | --- |
-| `--api-url` | Bazowy adres backendu (domyślnie `http://localhost:3000`). |
-| `--output` | Ścieżka do wynikowego CSV (wymagana). |
-| `--result-delay-hours` | Szacowany czas od rozpoczęcia meczu do dostępności wyniku, używany tylko przy braku tej informacji w API. |
-| `--date-from`, `--date-to` | Opcjonalne granice przedziału dat rozpoczęcia meczów. Obie są włączne i wymagają ISO 8601 ze strefą czasową. |
-
-Wartość 3 godzin jest założeniem testowym, a nie zmierzonym czasem trwania wszystkich meczów.
-
-### Klasyczne Elo
-
-```bash
-python3 -m counter_strike_engine.evaluation.replay counter_strike_engine/data/history_test.csv
-```
-
-### Elo z zanikiem ratingu, przewagą map i formą
-
-```bash
-python3 -m counter_strike_engine.evaluation.replay counter_strike_engine/data/history_test.csv \
-    --half-life-days 90 --score-margin --form-window 5
-```
-
-Program wyświetla prognozy dla kolejnych meczów, faktycznych zwycięzców i końcowy ranking drużyn.
-
-### Porównanie modeli i zapis raportu
-
-```bash
-python3 -m counter_strike_engine.evaluation.report counter_strike_engine/data/history_test.csv \
-    --test-from 2026-01-01T00:00:00Z \
-    --half-life-days 90 --score-margin --form-window 5 \
-    --output counter_strike_engine/data/predictions.csv
-```
-
-| Argument | Opis |
-| --- | --- |
-| `--half-life-days` | Okres półtrwania odchylenia ratingu od 1500, w dniach. |
-| `--score-margin` | Włącza uwzględnianie przewagi map przy aktualizacji Elo. |
-| `--form-window` | Liczba ostatnich meczów uwzględnianych w formie (0 wyłącza). |
-| `--test-from` | Początek okresu ocenianego w raporcie (z pełnej wcześniejszej historii budowane są ratingi). |
-| `--output` | Ścieżka do wynikowego pliku CSV. |
-
-### Optymalizacja hiperparametrów
-
-Optymalizacja pozwala porównać wartości K-factor, okres półtrwania ratingu, wagę przewagi map oraz parametry formy drużyny. Każda konfiguracja jest oceniana na tym samym okresie walidacyjnym. Najlepszy wariant porównuje się później z klasycznym Elo i prognozą 50/50 na meczach testowych.
-
-Dostępne argumenty aktualnej wersji modułu można wyświetlić poleceniem:
-
-```bash
-python3 -m counter_strike_engine.training.optimize --help
-```
-
-Przykładowy przebieg eksperymentu (daty i opcje należy dopasować do posiadanej historii oraz aktualnego interfejsu programu):
-
-```bash
-python3 -m counter_strike_engine.training.optimize \
-    counter_strike_engine/data/history_test.csv \
-    --validation-from 2025-07-01T00:00:00Z \
-    --test-from 2026-01-01T00:00:00Z \
-    --metric log-loss \
-    --output counter_strike_engine/data/optimization_results.csv \
-    --best-output counter_strike_engine/data/best_params.json
-```
-
-W procesie oceny rozróżniamy trzy okresy:
-
-- **Training** – wcześniejsze mecze wykorzystywane do zbudowania początkowych ratingów.
-- **Validation** – mecze służące do wyboru hiperparametrów.
-- **Test** – późniejsze mecze wykorzystywane do oceny wybranego wariantu, a nie do doboru jego parametrów.
-
-W każdym okresie Elo może aktualizować ratingi po dostępności kolejnych wyników. Jest to symulacja działania modelu w czasie, a nie jednorazowe trenowanie na całym zbiorze. Każda konfiguracja rozpoczyna od niezależnego stanu, a historia jest wczytywana i sortowana raz. Do metryk walidacyjnych wchodzą tylko mecze rozpoczęte w okresie walidacji, których wyniki były dostępne **przed** granicą okresu testowego. Po wyborze parametrów wybrany model jest oceniany na późniejszych meczach.
-
-#### Domyślna przestrzeń hiperparametrów
-
-| Argument | Domyślne wartości |
-| --- | --- |
-| `--k-factors` | `16,32,48,64` |
-| `--half-life-days` | `none,60,90,180` |
-| `--score-margin-weights` | `0,0.25,0.5` |
-| `--form-windows` | `0,3,5` |
-| `--form-elo-weights` | `25,50` |
-
-Domyślna siatka obejmuje 240 unikalnych konfiguracji (4 × 4 × 3 × 5). Dla wyłączonej formy (`form_window=0` lub `form_elo_weight=0`) redundantne kombinacje są scalane. `none` wyłącza zanik ratingu, a zerowa waga przewagi map wyłącza score margin. Listy wartości można zmieniać z terminala.
-
-| Pozostały argument | Opis |
-| --- | --- |
-| `--validation-from` | Początek walidacji (włącznie); wymagana data ISO 8601 ze strefą czasową. |
-| `--test-from` | Początek testu (włącznie); musi być późniejszy od początku walidacji. |
-| `--metric` | Kryterium wyboru: `log-loss` (domyślnie), `brier` lub `brier-score`. |
-| `--output` | Ścieżka do CSV z rankingiem konfiguracji. |
-| `--best-output` | Ścieżka do JSON z najlepszą konfiguracją i metadanymi eksperymentu. |
-
-| Plik wynikowy | Opis |
-| --- | --- |
-| `data/optimization_results.csv` | Wyniki porównywanych konfiguracji na walidacji. |
-| `data/best_params.json` | Najlepsze hiperparametry, metryki walidacyjne i testowe, okresy oraz ustawienia eksperymentu. Nie zawiera wytrenowanego stanu ratingów drużyn. |
-
-### Trening modelu i prognozy nadchodzących meczów
-
-Do prognoz używaj historii i terminarza z tej samej bazy PG. Identyfikatory meczów i drużyn są lokalne dla bazy. Polecenia poniżej odświeżają historię z tej samej instancji, zachowując dotychczasowy plik do backtestu.
-
-```bash
-python3 -m counter_strike_engine.dataloader \
-    --api-url http://malinka.adamkulwicki.pl:53000 \
-    --output counter_strike_engine/data/history_pg.csv \
-    --result-delay-hours 3
-
-python3 -m counter_strike_engine.training.train counter_strike_engine/data/history_pg.csv \
-    --best-params counter_strike_engine/data/best_params.json \
-    --output counter_strike_engine/data/model_state.json
-
-python3 -m counter_strike_engine.runtime.predict \
-    --api-url http://malinka.adamkulwicki.pl:53000 \
-    --model-state counter_strike_engine/data/model_state.json \
-    --output counter_strike_engine/data/upcoming_predictions.csv
-```
-
-`train` wczytuje konfigurację z `best_params.json` i przetwarza wyniki o `result_available_at` wcześniejszym niż granica treningu. Domyślna granica to chwila uruchomienia w UTC. Opcja `--as-of` przyjmuje datę ISO 8601 ze strefą czasową. Plik `model_state.json` zawiera parametry, granicę treningu, ratingi i daty aktualizacji, stan formy, ID i czasy przetworzonych wyników oraz próbkę meczów kontrolnych. Trening odtwarza historię od początku, a wynik służy do generowania prognoz.
-
-`predict` weryfikuje mecze kontrolne przez [REST API backendu PG](../../backend/README_backend.md#get-apiv1matchesid). Jeśli dane kontrolne różnią się od zapisanych w stanie, ponów eksport i trening z bazą używaną przez `predict`. Terminarz jest pobierany przez [`GET /api/v1/matches`](../../backend/README_backend.md#get-apiv1matches) z filtrami `sport=CS2`, `status=SCHEDULED`, `date_from` oraz paginacją `limit` i `offset`. Do prognoz trafiają mecze z dwiema ustalonymi drużynami, rozpoczynające się po chwili wygenerowania prognozy.
-
-W tabeli `*` oznacza drużynę bez historii, dla której model używa ratingu początkowego. Dla każdej strony kurs dziesiętny bez marży wynosi `1/p`. Zmień rozszerzenie na `.json` lub podaj `--format json`, aby zapisać JSON. Plik zawiera ID i nazwy drużyn, czas rozpoczęcia meczu, moment prognozy, prawdopodobieństwa i kursy. Domyślne uruchomienie `predict` wyświetla tabelę i zapisuje prognozy lokalnie, jeśli podano `--output`.
 
 ### Wysłanie prawdopodobieństw do PG
 
-Dodaj `--publish`, aby zapisać prognozy w tej samej instancji PG, z której pobrano terminarz.
-
-```bash
-python3 -m counter_strike_engine.runtime.predict \
-    --api-url http://malinka.adamkulwicki.pl:53000 \
-    --publish
-```
-
-Silnik wykonuje [`POST /api/v1/predictions`](../../backend/README_backend.md#post-apiv1predictions) dla każdego meczu przed startem. Wysyła `match_id`, nazwę `Elo_CS2`, wersję `1.0` oraz liczby od 0 do 1 w polach `prob_home`, `prob_away` i `prob_draw` (0 dla CS2). Pola odpowiadają kolejno drużynie gospodarzy, gościom i remisowi. PG sam wylicza kursy `MARKET_AVG` z marżą. Ponowna publikacja aktualizuje predykcję tego samego modelu dla danego meczu.
+Do polecenia `runtime.predict` dodaj `--publish`, aby zapisać prognozy w tej samej instancji PG, z której pobrano terminarz. Silnik wysyła `match_id`, nazwę `Elo_CS2`, wersję `1.0` oraz `prob_home`, `prob_away` i `prob_draw` w skali od 0 do 1. Dla CS2 `prob_draw` ma wartość 0. PG przelicza prawdopodobieństwa na własne kursy `MARKET_AVG` z marżą. Ponowna publikacja aktualizuje predykcję tego samego modelu dla danego meczu. [Endpoint publikacji](../../backend/README_backend.md#post-apiv1predictions)
 
 ### Aktualizacja ratingów
 
 ```bash
-python3 -m counter_strike_engine.runtime.update \
-    --api-url http://malinka.adamkulwicki.pl:53000
+python3 -m engines.counter_strike_engine.runtime.update \
+    --api-url http://localhost:3000 \
+    --model-state engines/counter_strike_engine/data/ml/local_pg/runtime/model_state.json
 ```
 
-`update` odczytuje wszystkie strony meczów CS2, dzięki czemu wykrywa także starsze korekty i jawnie wycofane wyniki. Każdy mecz ma w stanie jeden wynik. Identyczny wynik z kolejnego odczytu nie powoduje aktualizacji Elo. Gdy API nie podaje czasu dostępności, nowy wynik staje się dostępny w chwili pierwszego odczytu. Jeżeli backend podał wcześniejszy czas, który zmienia kolejność znanych wyników, silnik odtwarza stan z lokalnej historii. Korekta treści wyniku powoduje odtworzenie stanu z poprawionym wynikiem dostępnym od chwili odczytania korekty.
+`update` odczytuje wszystkie strony meczów CS2, żeby wykrywać również starsze korekty i jawnie wycofane wyniki. Każdy mecz ma w stanie jeden wynik. Taki sam wynik z kolejnego odczytu pomija aktualizację Elo. Przy braku czasu dostępności nowy wynik staje się dostępny w chwili pierwszego odczytu. Gdy spóźniony wynik zmienia kolejność zdarzeń lub backend koryguje wynik, silnik odtwarza stan z historii. Korekta obowiązuje od chwili jej odczytania.
 
-Stan w wersji 2 zapisuje historię przetworzonych wyników obok ratingów. Przy pierwszej aktualizacji starszego stanu podaj przez `--history` CSV użyty do jego treningu. Domyślna ścieżka to `data/history_pg.csv` w katalogu silnika. Silnik sprawdza zgodność odtworzonego stanu przed migracją. Przy zmianie identyfikatorów w PG pobierz historię z bieżącej instancji i ponownie uruchom `train`. Możesz wskazać odrębny plik przez `--model-state`.
+Stan w wersji 2 zawiera historię wyników obok ratingów. Przy pierwszej aktualizacji starszego stanu podaj przez `--history` CSV użyty do jego treningu. Domyślna ścieżka to `data/history_pg.csv` w katalogu silnika. Silnik sprawdza zgodność odtworzonego stanu przed migracją.
 
 ### Cykliczne działanie agenta
 
 ```bash
-# Jeden cykl z tabelą prognoz w terminalu
-python3 -m counter_strike_engine.runtime.agent \
-    --api-url http://malinka.adamkulwicki.pl:53000 \
-    --dry-run --once
-
-# Ciągłe działanie co 300 sekund po zakończeniu poprzedniego cyklu
-python3 -m counter_strike_engine.runtime.agent \
-    --api-url http://malinka.adamkulwicki.pl:53000 \
+python3 -m engines.counter_strike_engine.runtime.agent \
+    --api-url http://localhost:3000 \
+    --model-state engines/counter_strike_engine/data/ml/local_pg/runtime/model_state.json \
+    --monitor-db engines/counter_strike_engine/data/ml/local_pg/runtime/monitor.sqlite3 \
     --dry-run --interval-seconds 300
 ```
 
-W trybie `--dry-run`, który jest też domyślny, agent pobiera dane przez GET, zapisuje lokalny stan i archiwum. Możesz wskazać kopię stanu przez `--model-state` i osobne archiwum przez `--monitor-db`. Zatrzymaj pętlę skrótem Ctrl+C. Kolejne uruchomienie wczyta zapisany stan, a po błędzie agent ponowi cały cykl z wydłużaną przerwą.
-
-Opcja `--publish` włącza wysyłkę do PG przez istniejący endpoint REST po lokalnym zapisie prognoz. Protokół `/ws/agent` służy agentom obstawiającym. Silnik predykcyjny pobiera terminarz i wyniki oraz publikuje prawdopodobieństwa przez REST.
+Agent odczytuje terminarz i wyniki przez REST. `--dry-run` ogranicza operacje zapisu do lokalnego stanu i archiwum. `--once` wykonuje jeden cykl i wyświetla tabelę. Pętla odczytuje zapisany stan po restarcie i ponawia cykl z wydłużaną przerwą po błędzie. `--publish` włącza wysyłkę przez REST po zapisie w archiwum. WebSocket `/ws/agent` służy agentom obstawiającym.
 
 ### Uruchomienie w Dockerze (Docker Compose / GHCR)
 
-Agent obsługuje opcję `--bootstrap` (oraz zmienne środowiskowe `CS2_API_URL`, `CS2_BOOTSTRAP`, `CS2_PUBLISH`, `CS2_INTERVAL_SECONDS`, `CS2_RESULT_DELAY_HOURS`). Gdy plik `model_state.json` nie istnieje, agent automatycznie pobiera historię z backendu, buduje początkowy stan Elo (z `best_params.json`, jeśli jest obecny, lub z domyślnej konfiguracji `K=16, score_margin=0.5`) i przechodzi do normalnych cykli z ponawianiem po błędach startu.
+`docker-compose.yml` definiuje usługę `cs2-engine` z agentem Elo, backendem pod `http://backend:3000` i zapisem `model_state.json`, `history_pg.csv` oraz `monitor.sqlite3` w `./data/cs2`. Compose włącza automatyczną inicjalizację przez `CS2_BOOTSTRAP=true` i domyślnie ustawia `CS2_PUBLISH=true`. Do lokalnej próby ustaw `CS2_PUBLISH=false`. [Konfiguracja Compose](../../docker-compose.yml)
 
-W głównym [docker-compose.yml](../../docker-compose.yml) usługa `cs2-engine` korzysta z obrazu wieloarchitekturowego `ghcr.io/adam-kulwicki/bankrut-cs2-engine` (`linux/amd64`, `linux/arm64`), startuje automatycznie z backendem i zapisuje pliki stanu (`model_state.json`, `history_pg.csv`, `monitor.sqlite3`) w katalogu `./data/cs2` obok `docker-compose.yml`.
+Jeśli brakuje stanu, agent w trybie `--bootstrap` pobiera historię i trenuje Elo. Używa `--best-params`, pliku `best_params.json` obok stanu lub wbudowanej konfiguracji `K=16` z wagą przewagi map `0,5`, w tej kolejności. `CS2_INTERVAL_SECONDS` domyślnie wynosi 300, a `CS2_RESULT_DELAY_HOURS` domyślnie 3. Uruchomienie modułu poza Compose domyślnie wymaga stanu i zapisuje prognozy lokalnie. Tryby można zmienić przez `CS2_BOOTSTRAP` i `CS2_PUBLISH`, a adres przez `CS2_API_URL`.
 
 ```bash
-# Pobranie i uruchomienie na serwerze (bez klonowania repozytorium)
+# Lokalny agent bez publikacji
+CS2_PUBLISH=false docker compose up -d --build cs2-engine
+
+# Na serwerze z przygotowanym docker-compose.yml i obrazami backendu
+# Ustaw CS2_ENGINE_IMAGE_TAG zgodnie z tagiem obrazu w GHCR
 docker compose pull cs2-engine
-docker compose up -d --no-build
+docker compose up -d --no-build cs2-engine
 docker compose logs -f cs2-engine
 ```
 
-Po wyczyszczeniu lub wymianie bazy PostgreSQL usuń plik `./data/cs2/model_state.json` i zrestartuj kontener `cs2-engine`, aby automatycznie odbudował stan dla nowych identyfikatorów meczów.
+Workflow buduje `ghcr.io/adam-kulwicki/bankrut-cs2-engine` dla `linux/amd64` i `linux/arm64`. Domyślnym tagiem w Compose jest `dev`. Po wymianie bazy zatrzymaj agenta i zarchiwizuj `./data/cs2` przed uruchomieniem z pustym katalogiem stanu, aby prognozy i wyniki z różnych baz miały osobne archiwa. [Workflow obrazu](../../.github/workflows/cs2-engine-build.yml)
 
 ### Monitoring rzeczywistych prognoz
 
 ```bash
-python3 -m counter_strike_engine.evaluation.monitor \
-    --api-url http://malinka.adamkulwicki.pl:53000
+python3 -m engines.counter_strike_engine.evaluation.monitor \
+    --api-url http://localhost:3000 \
+    --db engines/counter_strike_engine/data/ml/local_pg/runtime/monitor.sqlite3
 ```
 
-Agent dopisuje każdą prognozę do `data/monitor.sqlite3`, razem z czasem wygenerowania, datą startu z terminarza, wersją i konfiguracją modelu. Po wykryciu wyniku agent automatycznie aktualizuje raport. Można go także odczytać offline poleceniem `monitor`, używając tego samego adresu PG i wskazując `--db`, jeśli archiwum powstało pod inną ścieżką. Po wymianie bazy PG i zmianie ID użyj osobnego archiwum.
+Agent archiwizuje prognozy z czasem wygenerowania, datą startu z terminarza, wersją i konfiguracją modelu. Po wykryciu wyniku aktualizuje raport. Moduł `monitor` odczytuje go offline z lokalnej bazy SQLite. Użyj tego samego `--api-url`, który zapisano przy prognozach. Domyślnie bez `--db` moduł czyta `data/monitor.sqlite3`.
 
 Do oceny wchodzi **ostatnia zapisana prognoza sprzed startu**, zgodna z ID meczu i parą drużyn. Musi poprzedzać start zarówno według planu znanego przy prognozie, jak i według rekordu zakończonego meczu. Przy jednakowym czasie wygrywa późniejszy zapis. Korekty zmieniają rozstrzygnięcie używane w raporcie. Archiwum zachowuje wcześniejsze prognozy.
 
-Raport grupuje wybrane prognozy według konfiguracji i wersji. Liczy accuracy, Brier score, log loss oraz Brier skill score względem 50/50. Kalibracja porównuje średnią prognozowaną szansę drużyny A z odsetkiem jej wygranych w każdym z dziesięciu przedziałów. Ocena zaczyna zbierać próbę od rzeczywistych prognoz zapisanych przez agenta.
-
-PG zwraca bieżący stan meczów i filtruje po dacie startu. Do wydajnego pobierania samych zmian przydałby się czas udostępnienia wyniku oraz kursor zmian oparty na `updated_at` i ID meczu, obejmujący korekty i wycofania. Obecna pętla pobiera pełną listę meczów CS2 raz na cykl.
+Raport grupuje prognozy według konfiguracji i wersji. Liczy cztery metryki i kalibrację w dziesięciu przedziałach. Obecna pętla pobiera pełną listę meczów CS2 raz na cykl. Do wydajnego pobierania zmian przydałby się czas dostępności wyniku oraz kursor oparty na `updated_at` i ID meczu, obejmujący korekty oraz wycofania.
 
 ## Testy automatyczne
 
-Moduł `tests/test_optimize.py` zawiera 9 metod testowych wykorzystujących bibliotekę `unittest`. Testy korzystają z kontrolowanych, sztucznych danych i tymczasowych plików CSV/JSON; nie wymagają połączenia z API, Dockera ani rzeczywistej historii CS2.
+Uruchom `make -C engines/counter_strike_engine test`. Testy korzystają z kontrolowanych danych i plików tymczasowych. Obejmują matematykę Elo, chronologię, wybór parametrów bez użycia testu, symetrię i odczyt modeli ML, publikację, korekty wyników, restart agenta i ocenę prognoz w SQLite.
 
-| Test | Zakres |
-| --- | --- |
-| `test_configurable_elo_functions` | Poprawność obliczeń Elo, zaniku ratingu, formy i przewagi map przy różnych parametrach. |
-| `test_configurable_replay_preserves_default_state` | Niezależność przebiegów replay i zachowanie wartości domyślnych. |
-| `test_equal_timestamp_filters_and_streams_predictions` | Kolejność zdarzeń o jednakowym czasie, filtrowanie i przekazywanie prognoz do funkcji zwrotnej. |
-| `test_metrics_and_half_credit_for_ties` | Brier score, log loss, accuracy, Brier skill score oraz rozliczanie prognoz 50/50. |
-| `test_validation_selection_is_independent_of_test_outcomes` | Zmiana wyników testowych nie wpływa na ranking walidacyjny ani wybrane parametry. |
-| `test_result_available_at_test_start_is_excluded_from_validation` | Wykluczenie z walidacji wyników dostępnych na granicy testu lub później. |
-| `test_validation_metric_changes_the_selected_configuration` | Wybór konfiguracji według wskazanej metryki. |
-| `test_empty_training_period_is_rejected` | Odrzucenie pustego okresu treningowego bez generowania plików wynikowych. |
-| `test_default_report_matches_previous_forecasts_and_metrics` | Test regresyjny prognoz i metryk wcześniejszego raportowania. |
-
-### Uruchamianie testów
-
-Moduł `tests/test_live.py` uzupełnia testy o chronologię treningu, zgodność z replay, zapis i odczyt stanu Elo, prognozy dla nowych drużyn, obliczanie kursów, eksport, kontrolę ID meczów oraz publikację prawdopodobieństw.
-
-Testy aktualizacji, agenta i monitoringu sprawdzają m.in. powtórzone, opóźnione i skorygowane wyniki, zachowanie stanu po awarii oraz wybór prognozy przy zmianie daty rozpoczęcia.
-
-Z katalogu `engines/` uruchom testy poleceniem
+### Uruchamianie testów bezpośrednio
 
 ```bash
-python3 -m unittest discover -s counter_strike_engine/tests -t . -v
+engines/counter_strike_engine/data/ml/.venv/bin/python -m unittest discover \
+    -s engines/counter_strike_engine/tests -t engines -v
 ```
-
-Z głównego katalogu PG użyj polecenia
-
-```bash
-python3 -m unittest discover -s engines/counter_strike_engine/tests -t engines -v
-```
-
-`training/optimize.py` mierzy skuteczność i wybiera hiperparametry na historycznych meczach, natomiast `tests/test_optimize.py` weryfikuje poprawność implementacji. Wyniki skuteczności na rzeczywistych danych podano w dalszych sekcjach, nie są one wynikami testów `unittest`.
 
 ## Ocena skuteczności
 
-- **Brier score** – średni kwadrat różnicy pomiędzy przewidywanym prawdopodobieństwem wygranej a rzeczywistym wynikiem.
-- **Log loss** – średnia wartość ujemnego logarytmu prawdopodobieństwa przypisanego faktycznemu zwycięzcy. Mocniej karze błędne prognozy o wysokiej pewności.
+- **Brier score** mierzy średni kwadrat różnicy między przewidywanym prawdopodobieństwem a wynikiem.
+- **Log loss** mierzy średni ujemny logarytm prawdopodobieństwa przypisanego zwycięzcy. Silniej karze błędne prognozy o wysokiej pewności.
+- **Accuracy** przyznaje 1 punkt za poprawne wskazanie zwycięzcy, 0 za błędne i pół punktu za prognozę dokładnie 50/50.
+- **Brier skill score (BSS)** mierzy względną redukcję błędu według `1 - Brier / 0.25`. Prognoza 50/50 ma Brier równy `0,25`, log loss około `0,693147` i BSS równy `0%`.
+- **Kalibracja** zestawia średnią prognozowaną szansę drużyny A z rzeczywistym odsetkiem jej wygranych w każdym z dziesięciu przedziałów. Raport JSON podaje liczebność przedziałów. Im mniej meczów w przedziale, tym mniej precyzyjny odsetek.
 
-- **Accuracy** – średni wynik wskazań zwycięzcy: poprawne wskazanie otrzymuje 1 punkt, błędne 0, a predykcja dokładnie 50/50 otrzymuje 0,5 punktu niezależnie od wyniku meczu.
-- **Brier skill score (BSS)** – względna redukcja Brier score względem modelu odniesienia. Dla prognozy 50/50: `BSS = 1 - Brier / 0.25`. Dodatni wynik oznacza poprawę względem tego punktu odniesienia.
-- **Kalibracja prawdopodobieństw** – sprawdzenie, czy np. drużyny z przewidywaną szansą 70% faktycznie wygrywają około 70% takich spotkań.
-
-Dla Brier score i log loss niższy wynik oznacza lepszą jakość prognoz. Dla accuracy i Brier skill score wyższy wynik jest lepszy. Punktem odniesienia jest model przypisujący obu drużynom po 50% szans (Brier score = 0,25; log loss ≈ 0,6931). W dalszym rozwoju ważniejszym punktem odniesienia będzie rynek bukmacherski oceniany na tych samych meczach.
+Niższe Brier i log loss oraz wyższe accuracy i BSS oznaczają lepszy wynik w danej metryce. Wykres kalibracji opisuje jakość istniejących prognoz. Dopasowanie kalibratora pozostaje w planie badań.
 
 ## Wyniki pierwszego backtestu na rzeczywistych danych
 
 W teście integracyjnym pobrano 5832 zakończone mecze CS2 ze zdalnego backendu PG. Raport objął 2057 meczów rozpoczynających się od 1 stycznia 2026 r. (UTC). Wcześniejsze mecze posłużyły do inicjalizacji ratingów, a w okresie oceny ratingi były nadal aktualizowane po dostępności kolejnych wyników (backtest kroczący).
 
-Parametry: K = 32, rating początkowy = 1500, okres półtrwania = 90 dni, okno formy N = 5, szacowane opóźnienie wyniku = 3 godziny (jeśli brak czasu z API).
+Każdy wariant używał `K=32` i ratingu początkowego 1500. Warianty rozszerzone korzystały z okresu półtrwania 90 dni, a wariant z formą z okna pięciu meczów. Dostępność wszystkich 5832 wyników oszacowano na trzy godziny po starcie.
 
 | Model | Brier score ↓ | Log loss ↓ |
 | --- | ---: | ---: |
@@ -426,15 +361,11 @@ Parametry: K = 32, rating początkowy = 1500, okres półtrwania = 90 dni, okno 
 | 50/50 | 0.250000 | 0.693147 |
 | Elo + zanik + wynik map + forma N=5 | 0.241512 | 0.675473 |
 
-Klasyczne Elo osiągnęło najlepsze wyniki w obu metrykach: redukcję Brier score o 6,09% oraz log loss o 4,50% względem prognozy 50/50. Wszystkie warianty Elo przewyższyły punkt odniesienia, ale rozszerzenia w testowanej konfiguracji nie poprawiły klasycznego Elo.
-
-Wyniki są wstępne. Nie pozwalają ocenić osobnego wpływu formy i przewagi map, ponieważ raport testuje je łącznie z zanikiem. Nie zweryfikowano udziału szacowanych czasów dostępności wyników ani wpływu założonego opóźnienia na ocenę. Metryki nie określają bezpośrednio odsetka poprawnie wytypowanych zwycięzców ani rentowności predykcji.
+Klasyczne Elo miało najniższe oba błędy. Względem prognozy 50/50 obniżyło Brier o 6,09% i log loss o 4,50%. Wariant rozszerzony testował formę i przewagę map łącznie z zanikiem ratingu. Wpływ przyjętego opóźnienia wyniku wymaga osobnego sprawdzenia.
 
 ## Wyniki optymalizacji modelu (optimize.py)
 
-Po pierwszym backteście przeprowadzono optymalizację hiperparametrów na 588 meczach walidacyjnych. Wybrany wariant oceniono następnie na 2057 meczach z okresu od 1 stycznia do 27 listopada 2026 r. Cały eksport historii zawierał 5832 mecze. Optymalizacja i ocena zajęły 5,45 s w środowisku testowym.
-
-Poniżej przedstawiono wyniki eksperymentu wykonanego przez `training/optimize.py`, na podstawie zapisanego logu terminala. Dokładna data rozpoczęcia okresu walidacyjnego nie została podana w logu; przykładowe daty w instrukcji uruchamiania nie muszą odpowiadać temu eksperymentowi.
+Po pierwszym backteście przeszukano 240 konfiguracji. Zapisany `data/best_params.json` wskazuje początek walidacji 1 lipca 2025 r. i testu 1 stycznia 2026 r. o północy UTC. Parametry wybrano według log loss na 588 meczach walidacyjnych, a wybrany wariant oceniono na 2057 meczach. Pierwotna optymalizacja z oceną zajęła 5,45 s w zapisanym przebiegu.
 
 ### Najlepsze konfiguracje na walidacji
 
@@ -480,18 +411,15 @@ Wybrana konfiguracja wykorzystuje klasyczne Elo ze współczynnikiem K = 16 i uw
 
 ### Wnioski
 
-- Dziewięć z dziesięciu najlepszych konfiguracji walidacyjnych wykorzystuje K = 16, a wszystkie mają wyłączony zanik ratingu.
-- Najlepszy wariant na walidacji uzyskał Brier score 0.225920 i log loss 0.641898. Nie miał najwyższego accuracy, dlatego wyboru nie należy opierać wyłącznie na liczbie poprawnie wskazanych zwycięzców.
-- Na zbiorze testowym accuracy wzrosło z 57,63% do 58,07% (+0,44 punktu procentowego), Brier score spadł o 0.000111, a log loss o 0.000885 względem klasycznego Elo.
-- Wybrany model zmniejszył Brier score o 6,13% względem prognozy 50/50. Poprawa względem klasycznego Elo jest jednak niewielka i nie wykazano jej istotności statystycznej.
-- Okres testowy był wcześniej analizowany podczas pierwszego backtestu. Jest to ocena retrospektywna, a nie całkowicie niezależny test na wcześniej niewidzianych danych. Wynik walidacyjny pochodzi z innego okresu i nie jest bezpośrednio porównywalny z wynikiem testowym.
-- Dalszego wzrostu jakości należy szukać przede wszystkim w nowych danych, lepszych cechach wejściowych i poprawnej kalibracji, zamiast zakładać, że kolejne strojenie samego Elo zapewni istotny wzrost skuteczności.
+- Dziewięć z dziesięciu najlepszych konfiguracji walidacyjnych wykorzystuje `K=16`. Wszystkie mają wyłączony zanik ratingu.
+- Na teście accuracy wzrosło z 57,63% do 58,07% (+0,44 p.p.), Brier spadł o `0,000111`, a log loss o `0,000885` względem klasycznego Elo.
+- Brier skill względem 50/50 wyniósł 6,13%. Istotność poprawy względem klasycznego Elo wymaga osobnego sprawdzenia. Okres testowy był już analizowany w pierwszym backteście.
 
-Wyniki zapisano w `data/optimization_results.csv` i `data/best_params.json`.
+Ranking i konfigurację zapisano w `data/optimization_results.csv` oraz `data/best_params.json`.
 
 ## Eksperyment z modelami ML
 
-Elo stanowi punkt odniesienia i jest domyślnym modelem agenta. Eksperyment ocenia regresję logistyczną z regularyzacją L2, Random Forest z ograniczoną głębokością oraz dwa warianty XGBoost. XGBoost wykorzystuje płytkie drzewa, mały krok uczenia, regularyzację i zatrzymanie po 25 rundach bez poprawy log loss walidacji. [Dokumentacja early stopping w XGBoost](https://xgboost.readthedocs.io/en/release_2.1.0/python/python_api.html#xgboost.callback.EarlyStopping)
+Benchmark porównuje prognozę 50/50, klasyczne i zoptymalizowane Elo oraz cztery klasyfikatory. Regresja logistyczna i Random Forest używają pełnego zestawu cech, a XGBoost ma wariant z czterema cechami Elo i wariant pełny. Eksperymentalne klasyfikatory zapisują się jako `.pkl`. Agent używa stanu Elo w JSON.
 
 ### Cechy przedmeczowe
 
@@ -505,125 +433,124 @@ Każdy wiersz odpowiada jednemu meczowi. `a_won` jest etykietą, a ID meczu i dr
 | Aktywność | Dni od ostatniego meczu ze znanym wynikiem, liczba meczów w ostatnich 7, 30 i 90 dniach oraz łączna liczba rozegranych meczów ze znanym wynikiem. |
 | Bezpośrednie spotkania | Liczba spotkań pary, odsetek zwycięstw A i wyniki do trzech ostatnich spotkań. |
 
-Eksport ma wynik serii w mapach. Do obliczeń udziału wygranych map i przewagi używamy spotkań z pełnym wynikiem. Okna formy liczymy według rozpoczęcia meczów, po uwzględnieniu opóźnionych wyników dopiero wtedy, gdy są dostępne. Przy krótkiej historii statystyka obejmuje dostępne mecze. Przy braku historii liczby meczów wynoszą zero, rating zaczyna od wartości skonfigurowanej w Elo, a nieobliczalne statystyki zapisujemy jako puste pola CSV. Ten eksport nie zawiera statystyk konkretnych map, rund, składów ani zawodników.
+Eksport zawiera wynik serii w mapach. Statystyki map wykorzystują mecze z pełnym wynikiem, a przy krótkiej historii okna formy obejmują dostępne spotkania. Dla nowej drużyny liczniki zaczynają od zera, rating od wartości początkowej, a niedostępne statystyki trafiają do CSV jako puste pola. Cechy map opisują wynik całej serii. Statystyki poszczególnych map, rund i zawodników pozostają w planie rozwoju.
 
-Replay najpierw liczy prognozy dla startów w danej chwili, a potem stosuje wyniki dostępne w tej samej chwili. Wynik przewidywanego meczu trafia wyłącznie do etykiety. Przy dostarczonym `best_params.json` przykłady do ML zaczynają się od zapisanej granicy zakończenia wcześniejszej walidacji Elo. Starsze spotkania budują stan historyczny. Dzięki temu wybór parametrów Elo poprzedza okres uczonych przykładów.
+### Metodologia
 
-Każdy klasyfikator uczy się na obu kolejnościach drużyn w treningu. Przy predykcji średnia z prognozy A i dopełnienia prognozy B zapewnia symetrię. Regresja logistyczna używa imputacji medianą i skalowania, a Random Forest imputacji medianą. Parametry tych operacji są dopasowywane tylko na treningu. XGBoost obsługuje braki bezpośrednio.
+1. **Czas prognozy.** Replay liczy cechy na starcie spotkania z wyników dostępnych ściśle wcześniej. Gdy starty i wyniki mają ten sam znacznik czasu, najpierw powstają prognozy. Własny wynik meczu służy wyłącznie jako etykieta. Spóźniony wynik wpływa na stan po udostępnieniu, a okna formy porządkują znane spotkania według startu.
+2. **Konfiguracja Elo dla cech.** `make features` i `make experiment` używają stałego `K=32` od początku historii. Te parametry są znane przed pierwszym spotkaniem, więc do zbioru cech weszły wszystkie 5832 mecze. Zoptymalizowane Elo jest osobnym benchmarkiem z parametrami wybranymi na walidacji.
+3. **Podział i dobór parametrów.** Start meczu wyznacza okres, a etykieta z treningu musi być dostępna przed walidacją i etykieta z walidacji przed testem. Regresja i las trenują z imputacją medianą i wskaźnikami braków. Regresja dodatkowo skaluje cechy. Te operacje dopasowuje się na treningu. XGBoost obsługuje braki bezpośrednio. Log loss walidacji rozstrzyga dobór siły regularyzacji regresji, głębokości drzew lasu i XGBoost oraz liczby rund XGBoost. Brier rozstrzyga remis, a XGBoost zatrzymuje się po 25 rundach bez poprawy walidacyjnego log loss.
+4. **Symetria.** Trening używa obu kolejności drużyn z odwróconą etykietą. Przy predykcji szansa A jest średnią prognozy dla A i dopełnienia prognozy dla B. Zamiana stron odwraca prawdopodobieństwa.
+5. **Ocena.** Test służy do obliczenia metryk i kalibracji wybranych konfiguracji na wspólnych ID. W trakcie okresu testowego ratingi i historia cech nadal aktualizują się po dostępności kolejnych wyników. Parametry klasyfikatorów po walidacji są ustalone.
 
-### Generowanie cech, trening i porównanie
+### Zapis i odczyt klasyfikatorów
 
-Polecenia w tej sekcji uruchom z głównego katalogu PG. Przygotuj `history_test.csv` i wybraną konfigurację `best_params.json` według wcześniejszych instrukcji. Eksperyment sprawdzono na Pythonie 3.12. `requirements-ml.txt` obejmuje NumPy do przygotowania macierzy cech, scikit-learn, XGBoost oraz Matplotlib do wykresu. Na Linuksie x86-64 instalowany jest wariant CPU XGBoost. [Dokumentacja instalacji XGBoost](https://xgboost.readthedocs.io/en/release_2.1.0/install.html)
+`core.ml.load_model(path)` odczytuje estymator, listę kolumn, konfigurację Elo i datę gotowości do prognozowania. `model.predict_proba([row.values])` zwraca szanse zwycięstwa A, a `model.for_history(events, as_of)` tworzy adapter do prognozowania z historii znanej w danej chwili. Wczytuj artefakty z własnych eksperymentów w zgodnym środowisku zależności.
 
-```bash
-CS2_DIR=engines/counter_strike_engine
-CS2_ML="$CS2_DIR/data/ml"
-python3 -m venv "$CS2_ML/.venv"
-CS2_PY="$CS2_ML/.venv/bin/python"
-"$CS2_PY" -m pip install -r "$CS2_DIR/requirements-ml.txt"
+### Wyniki eksperymentów na historii PG
 
-"$CS2_PY" -m engines.counter_strike_engine.features "$CS2_DIR/data/history_test.csv" \
-    --best-params "$CS2_DIR/data/best_params.json" --output "$CS2_ML/features.csv" &&
-"$CS2_PY" -m engines.counter_strike_engine.training.experiment "$CS2_ML/features.csv" \
-    --validation-from 2026-09-01T00:00:00Z --test-from 2026-11-01T00:00:00Z \
-    --output-dir "$CS2_ML/reproduction"
+#### Pełny benchmark na 2057 meczach
 
-"$CS2_PY" -m unittest discover -s engines/counter_strike_engine/tests -t engines -v
-```
+W `data/history_test.csv` jest 5832 unikalnych meczów. Każdy ma czas dostępności wyniku oszacowany na trzy godziny po starcie. Z walidacją od 1 lipca 2025 r. i testem od 1 stycznia 2026 r. nie odpadł żaden przykład z powodu opóźnionej etykiety. Zakresy podają rzeczywiste czasy rozpoczęcia w UTC.
 
-Obie granice podziału dotyczą startu meczu. Etykieta treningowa musi być dostępna przed początkiem walidacji, a walidacyjna przed początkiem testu. Z walidacji pochodzi wybór głębokości drzew, siły regularyzacji regresji i liczby rund XGBoost. Log loss rozstrzyga wybór, a Brier score rozstrzyga remis. Po wyborze każda konfiguracja jest oceniana na tej samej liście meczów testowych. Ratingi i statystyki nadal aktualizują się wraz z dostępnością wyników.
+| Okres | Mecze | Pierwszy start (UTC) | Ostatni start (UTC) |
+| --- | ---: | --- | --- |
+| Trening | 3187 | 2023-01-10 09:30:00 | 2025-06-22 22:30:00 |
+| Walidacja | 588 | 2025-07-14 12:00:00 | 2025-12-14 20:00:00 |
+| Test | 2057 | 2026-01-13 14:00:00 | 2026-11-27 11:41:08 |
 
-`features.csv` i `features.meta.json` przechowują zbiór oraz konfigurację Elo. `report.md` i `report.json` zawierają metryki trzech okresów, ważność cech i liczebności przedziałów kalibracji. `test_predictions.csv` pozwala zestawić prognozy mecz po meczu. Wykres zapisuje się do `calibration.png`, a klasyfikatory do `models/*.pkl`. Kolejne porównanie zapisz w osobnym katalogu. Artefakty w `data/` są ignorowane przez Git.
+| Model | Mecze | Accuracy ↑ | Brier ↓ | Log loss ↓ | Brier skill ↑ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 50/50 | 2057 | 50,00% | 0,250000 | 0,693147 | 0,00% |
+| Klasyczne Elo `K=32` | 2057 | 57,63% | 0,234774 | 0,661935 | 6,09% |
+| Zoptymalizowane Elo | 2057 | 58,07% | 0,234663 | 0,661050 | 6,13% |
+| Regresja logistyczna | 2057 | 58,70% | 0,245091 | 0,698021 | 1,96% |
+| Random Forest | 2057 | **61,42%** | **0,232036** | **0,656129** | **7,19%** |
+| XGBoost (Elo) | 2057 | 59,67% | 0,234097 | 0,660165 | 6,36% |
+| XGBoost (pełne cechy) | 2057 | 60,31% | 0,233195 | 0,658538 | 6,72% |
 
-Funkcja `core.ml.load_model(path)` wczytuje estymator, listę kolumn, konfigurację Elo oraz datę, od której model jest gotowy do prognozowania. Wywołanie `model.predict_proba([row.values])` zwraca szansę zwycięstwa A dla każdego wiersza. `model.for_history(events, as_of)` przygotowuje adapter z metodą `probability(team_a, team_b, at)` używaną też przez Elo w `runtime/predict.py`. Używaj artefaktów z własnego treningu w tym samym środowisku zależności. Testy ML uruchamiają się po instalacji `requirements-ml.txt`.
+- Random Forest osiągnął najlepszy wynik w każdej metryce testowej, z accuracy o **3,35 p.p.** wyższym od zoptymalizowanego Elo.
+- Pełny XGBoost poprawił accuracy względem zoptymalizowanego Elo o **2,24 p.p.** Dodatkowe cechy poprawiły wszystkie cztery wyniki XGBoost względem wariantu z samymi cechami Elo.
+- Regresja logistyczna częściej trafiała zwycięzcę niż zoptymalizowane Elo. Wyższe Brier i log loss oraz niższy Brier skill wskazują na słabszą jakość jej prawdopodobieństw.
 
-### Wyniki eksperymentu na historii PG
+Wśród klasyfikatorów ML najniższy log loss na walidacji osiągnął XGBoost z cechami Elo (`0,647323`).
 
-Wykorzystano 5832 mecze. W całym tym eksporcie dostępność wyniku oszacowano na trzy godziny po starcie. Zoptymalizowane parametry Elo ustalono na danych sprzed 1 stycznia 2026 r. Zbiór cech obejmuje 2057 meczów z 2026 r. Po odrzuceniu jednego meczu z etykietą dostępną po granicy treningu podział zawiera 1078 meczów treningowych, 280 walidacyjnych i 698 testowych. Wszystkie mecze testowe z listopada były objęte wcześniejszym backtestem, więc ta ocena jest retrospektywna.
+**Benchmark jest retrospektywny.** Wszystkie mecze testowe były już analizowane. Poprawę trzeba potwierdzić na nowych spotkaniach z okresem oceny ustalonym przed obejrzeniem wyników. Tabela pochodzi z lokalnego `data/ml/moja_proba/experiment/report.md`. Szczegóły metryk, prognoz i kalibracji są w `data/ml/moja_proba/experiment/ml/`.
+
+#### Wcześniejszy eksperyment listopadowy na 698 meczach
+
+W tym przebiegu zoptymalizowane Elo stanowiło podstawę cech. Mecze sprzed 1 stycznia 2026 r. budowały stan i nie tworzyły wierszy uczących, ponieważ konfigurację ustalono dopiero na granicy tego okresu. Powstało 2057 wierszy cech. Po wykluczeniu jednej etykiety dostępnej po początku walidacji podział objął 1078 meczów treningowych, 280 walidacyjnych i 698 testowych. Walidacja zaczynała się 1 września, a test 1 listopada 2026 r. w UTC. Te 698 meczów stanowi podzbiór pełnego testu. Metryki porównuj w obrębie jednego przebiegu, ponieważ różnią się okresy treningu i oceny oraz konfiguracja cech Elo.
 
 | Model | Log loss walidacja ↓ | Brier test ↓ | Log loss test ↓ | Accuracy test ↑ | Brier skill test ↑ |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Zoptymalizowane Elo | 0.666118 | 0.247138 | 0.687107 | 51,36% | 1,14% |
-| Regresja logistyczna | 0.667092 | 0.254233 | 0.705666 | 56,30% | −1,69% |
-| Random Forest | 0.663458 | 0.244167 | 0.681494 | 55,80% | 2,33% |
-| XGBoost (Elo) | 0.661707 | 0.246233 | 0.685369 | 52,29% | 1,51% |
-| XGBoost (pełne cechy) | 0.660580 | 0.246358 | 0.685724 | 54,30% | 1,46% |
+| Zoptymalizowane Elo | 0,666118 | 0,247138 | 0,687107 | 51,36% | 1,14% |
+| Regresja logistyczna | 0,667092 | 0,254233 | 0,705666 | 56,30% | −1,69% |
+| Random Forest | 0,663458 | 0,244167 | 0,681494 | 55,80% | 2,33% |
+| XGBoost (Elo) | 0,661707 | 0,246233 | 0,685369 | 52,29% | 1,51% |
+| XGBoost (pełne cechy) | 0,660580 | 0,246358 | 0,685724 | 54,30% | 1,46% |
 
-Pełny XGBoost miał najniższy log loss w walidacji. Oba warianty XGBoost poprawiły Elo na teście, a zysk względem Elo był niewielki. Pełny wariant miał w tym okresie log loss wyższy o około 0,000354 od wariantu uczonego na cechach Elo. Różnica ratingów i prawdopodobieństwo Elo zajęły pierwsze dwa miejsca pod względem `gain` w obu wariantach.
+Pełny XGBoost miał najniższy log loss na walidacji. Random Forest miał najniższy Brier i log loss na teście oraz największą różnicę log loss między treningiem i walidacją (`0,095700`). Różnica ratingów i prawdopodobieństwo Elo zajęły pierwsze dwa miejsca pod względem `gain` w obu wariantach XGBoost. Raport i kalibrację zapisano w `data/ml/study_2026_nov/`.
 
-Random Forest osiągnął najniższy Brier i log loss na teście, a zarazem największą lukę między log loss w treningu i walidacji (0,095700). To wskazuje na potrzebę dalszego sprawdzenia przeuczenia. Większość prognoz XGBoost mieściła się w przedziałach 40–60%. Skrajne punkty na wykresie opierają się na kilku meczach i mają małą precyzję.
+Aby odtworzyć podział listopadowy po `make setup`, przekaż generatorowi oryginalny `best_params.json` i wybierz nowy katalog wynikowy.
 
-Do dalszych porównań warto zachować oba warianty XGBoost i Random Forest, a okres kolejnej oceny ustalić przed analizą jego wyników. Elo nadal jest punktem odniesienia i modelem publikującym. Wykres oraz pełne liczebności kalibracji zapisano w `data/ml/study_2026_nov`.
+```bash
+CS2_DIR=engines/counter_strike_engine
+CS2_PY="$CS2_DIR/data/ml/.venv/bin/python"
+CS2_OUT="$CS2_DIR/data/ml/listopad_odtworzenie"
+"$CS2_PY" -m engines.counter_strike_engine.features "$CS2_DIR/data/history_test.csv" \
+    --best-params "$CS2_DIR/data/best_params.json" --output "$CS2_OUT/features.csv" &&
+"$CS2_PY" -m engines.counter_strike_engine.training.experiment "$CS2_OUT/features.csv" \
+    --validation-from 2026-09-01T00:00:00Z --test-from 2026-11-01T00:00:00Z \
+    --output-dir "$CS2_OUT/results"
+```
 
 ## Aktualny stan projektu
 
-Silnik obsługuje eksperymenty na powtarzalnej historii i lokalne prognozy nowych spotkań. Replay buduje ratingi w pamięci, report zapisuje prognozy historyczne i metryki, a optimize wybiera konfigurację. Train zapisuje stan modelu po przetworzeniu historii, a predict używa tego stanu z bieżącym terminarzem PG. Agent automatyzuje aktualizację i zapis prognoz, a monitor ocenia je po rozstrzygnięciu.
-
-Reguła `data/` w repozytoryjnym `.gitignore` obejmuje historię, hiperparametry, stan modelu i pliki z prognozami.
+Agent Elo może działać cyklicznie jako proces lub usługa Compose. Dla każdej instancji PG stan ratingów i SQLite przechowują bieżącą historię. Niezależną próbę do oceny buduje monitoring prognoz zapisanych przed przyszłymi meczami. Dane i artefakty z benchmarków pozostają lokalne pod `data/`, zgodnie z regułą repozytoryjnego `.gitignore`.
 
 ## Cel projektu
 
-Celem projektu jest stworzenie silnika predykcyjnego CS2 generującego wiarygodne i dobrze skalibrowane prawdopodobieństwa wyników profesjonalnych meczów, konkurencyjnego względem prognoz rynku bukmacherskiego oraz zintegrowanego z backendem PG.
-
-Model powinien przede wszystkim prawidłowo szacować prawdopodobieństwo wygranej. Docelowo nowe wyniki będą automatycznie aktualizowały stan i uruchamiały publikację prognoz.
+Celem jest silnik CS2 generujący wiarygodne i dobrze skalibrowane prawdopodobieństwa, zintegrowany z PG i porównywany z rynkiem bukmacherskim na tych samych meczach.
 
 ### Docelowe metryki
 
-| Metryka | Aktualny wynik testowy | Cel krótkoterminowy | Cel ambitny |
-| --- | ---: | ---: | ---: |
-| Accuracy ↑ | 58,07% | 63% | 68–70% |
-| Brier score ↓ | 0.234663 | ≤ 0.220 | ≤ 0.200 |
-| Log loss ↓ | 0.661050 | ≤ 0.630 | ≤ 0.580 |
-| Brier skill score ↑ (względem 50/50) | 6,13% | ≥ 12% | ≥ 20% |
-| Kalibracja | Wykres retrospektywny z 698 meczów | Zmierzyć na nowych meczach | Dobra kalibracja na nowych danych, porównywalna z rynkiem |
-| Benchmark rynku | Brak | Zbudować | Dorównać rynkowi lub uzyskać lepsze metryki |
+Aktualne wyniki pochodzą z retrospektywnego benchmarku Random Forest na 2057 meczach.
 
-Wartości docelowe są założeniami badawczymi projektu, a nie zweryfikowanymi średnimi branżowymi ani progami rentowności. Ostateczne kryterium sukcesu to porównanie z rynkiem na tych samych meczach, przy tej samej dostępności informacji, oraz stabilność wyników na nowych danych. Samo osiągnięcie określonego accuracy nie gwarantuje rentowności.
+| Metryka | Aktualny najlepszy wynik | Cel krótkoterminowy | Cel długoterminowy |
+| --- | ---: | ---: | ---: |
+| Accuracy | 61,42% | 63–65% | 68–70% |
+| Brier score | 0,232036 | ≤ 0,220 | ≤ 0,200 |
+| Log loss | 0,656129 | ≤ 0,630 | ≤ 0,580 |
+| Brier skill score | 7,19% | ≥ 12% | ≥ 20% |
+
+To cele badawcze do weryfikacji na nowych danych. Rentowność wymaga osobnej oceny przy rzeczywistych kursach i marży.
 
 ### Benchmark rynku bukmacherskiego
 
-Pierwszym krokiem jest ustalenie, czy backend PG udostępnia historyczne kursy przedmeczowe, zewnętrzne identyfikatory meczów, nazwy drużyn i znaczniki czasu. Jeżeli danych brakuje, należy sprawdzić dostępność zewnętrznych API (np. [OddsPapi](https://oddspapi.io/) lub PandaScore) oraz historycznych zbiorów danych. Integracja wymaga weryfikacji pokrycia meczów, kosztów, limitów i warunków licencyjnych. Żaden dostawca nie został jeszcze wybrany ani zintegrowany.
+Kursy `MARKET_AVG` w PG powstają z prognoz modeli i marży. Do benchmarku rynku potrzebne jest niezależne źródło historycznych kursów na zwycięzcę meczu. Przed integracją trzeba zweryfikować pokrycie, koszt, licencję i znaczniki czasu danych.
 
-Planowany moduł `market_benchmark.py` powinien:
-
-- Dopasowywać mecze z różnych źródeł na podstawie wspólnego ID lub nazw drużyn, czasu i turnieju, uwzględniając odwróconą kolejność uczestników.
-- Odrzucać niejednoznaczne dopasowania oraz raportować pokrycie danych i potencjalny błąd selekcji próby.
-- Uwzględniać tylko kursy na zwycięzcę całego meczu dostępne przed zdefiniowanym momentem prognozy.
-- Przeliczać kursy dziesiętne na prawdopodobieństwa i normalizować je w celu usunięcia marży (dla dwóch stron: `p_A = (1/kurs_A) / (1/kurs_A + 1/kurs_B)`).
-- Porównywać klasyczne Elo, zoptymalizowane Elo i rynek na identycznych meczach za pomocą accuracy, Brier score, log loss i analizy kalibracji.
-
-Kursy mają początkowo służyć jako niezależny punkt odniesienia, nie jako cecha wejściowa modelu. Pozwoli to zmierzyć jakość predykcji na podstawie samych danych sportowych.
+- Dopasuj mecze według wspólnego ID albo nazw obu drużyn, czasu i turnieju, uwzględniając odwróconą kolejność stron. Pomiń niejednoznaczne dopasowania i podaj pokrycie próby.
+- Wybierz kursy dostępne przed momentem prognozy i znormalizuj prawdopodobieństwa w celu usunięcia marży. Dla dwóch stron `p_A = (1/kurs_A) / (1/kurs_A + 1/kurs_B)`.
+- Porównaj rynek i modele na tych samych meczach oraz w tej samej chwili dostępności informacji. Kursy najpierw służą jako punkt odniesienia do oceny prognoz sportowych.
 
 ## Dalszy rozwój
 
-| Etap | Zadanie | Status |
-| --- | --- | --- |
-| 1 | Klasyczne Elo, rating decay, score margin i forma | Zaimplementowane |
-| 2 | Backtesting i raportowanie metryk | Zaimplementowane |
-| 3 | Pobieranie danych z backendu PG | Zaimplementowane |
-| 4 | Optymalizacja hiperparametrów i testy automatyczne | Wykonana pierwsza optymalizacja; testy zaimplementowane |
-| 5 | Weryfikacja jakości danych i dostępności czasów wyników | Planowane |
-| 6 | Historyczne kursy i benchmark rynku | Planowane – następny priorytet |
-| 7 | Walk-forward validation, kalibracja i mocniejsze modele odniesienia | Planowane |
-| 8 | Rozszerzenie danych i cech wejściowych | Planowane |
-| 9 | Rozszerzone modele predykcyjne | Planowane |
-| 10 | Zapis stanu modelu i predykcje przyszłych spotkań | Zaimplementowane lokalnie |
-| 11 | Automatyczne aktualizacje, agent i monitoring | Zaimplementowane lokalnie |
+1. Rozszerzyć optymalizację hiperparametrów Random Forest i XGBoost.
+2. Ujednolicić walidację walk-forward. Lokalny audyt `data/ml/audit_2026/` zawiera pierwsze trzy retrospektywne okna z 2025 r.
+3. Sprawdzić ważność cech i przeprowadzić ich selekcję na walidacji.
+4. Poprawić kalibrację i zbadać wrażliwość metryk na szacowany czas dostępności wyników.
+5. Równolegle zapisywać prognozy kandydatów przed nowymi meczami i oceniać je po rozstrzygnięciu.
+6. Wybrać model do wdrożenia na podstawie skuteczności i kalibracji na nowych meczach.
 
 ### Rozszerzenie modelu
 
-Po zbudowaniu benchmarku rynku planowane jest sprawdzenie następujących cech, zależnie od dostępności danych historycznych:
+7. Dodać format meczu (BO1, BO3, BO5) i poziom turnieju.
+8. Zintegrować historyczne rankingi Valve Regional Standings (VRS).
+9. Rozszerzyć dane o statystyki map i zawodników, w tym zmiany składów przy dostępnym czasie ich publikacji.
+10. Porównać jakość prognoz z rynkiem bukmacherskim na wspólnej próbie.
 
-- Elo osobno dla poszczególnych map i statystyki map oraz rund.
-- Historyczne rankingi drużyn (HLTV, Valve VRS).
-- Składy drużyn, zmiany zawodników i ich indywidualne statystyki.
-- Format meczu (BO1, BO3, BO5) oraz poziom turnieju.
-- Dalsza ocena regresji logistycznej, Random Forest i XGBoost na tym samym nowym okresie oraz ewentualne porównanie z LightGBM.
-
-Należy zachować tylko rozszerzenia, których wpływ na jakość predykcji został potwierdzony na walidacji. Wszelkie dane wejściowe muszą być dostępne przed momentem predykcji, aby ograniczyć data leakage. W szczególności należy sprawdzić udział szacowanych czasów dostępności wyników i wrażliwość metryk na przyjęte opóźnienie (obecnie 3 godziny). Ostateczną ocenę modelu trzeba przeprowadzić na nowym okresie testowym, którego nie używano do wyboru cech i hiperparametrów.
+Każdą nową cechę trzeba odtworzyć z informacji znanych przed prognozą i zweryfikować na walidacji. Końcową ocenę przeprowadź na nowym okresie ustalonym przed wyborem modelu.
 
 ### Docelowy tryb produkcyjny
 
-Obecny tryb badawczy (CSV, replay, report, optimize) zostanie zachowany do eksperymentów. W przyszłości silnik produkcyjny będzie pobierał dane bezpośrednio z API backendu, bez konieczności ręcznego eksportu CSV przy każdej predykcji.
-
-Lokalne polecenia realizują pobranie historii, zapis i odczyt stanu, obliczanie prognoz oraz publikację przez REST. Agent aktualizuje stan w miarę napływu wyników i zapisuje nowe prognozy do oceny. Aktualizacja ratingów i obliczanie prognoz korzystają ze wspólnej implementacji z backtestem. Wdrożenie ciągłego procesu na serwerze pozostaje kolejnym etapem.
+Elo obsługuje bieżącą ścieżkę w PG. Następny etap to wspólny monitoring kandydatów ML i Elo, a ewentualne przełączenie agenta zależy od wyników z nowych spotkań.

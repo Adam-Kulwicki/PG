@@ -19,6 +19,23 @@ from tempfile import NamedTemporaryFile
 from .replay import add_feature_arguments, read_events, replay_events
 
 
+CALIBRATION_BINS = 10
+
+
+@dataclass
+class CalibrationBin:
+    matches: int = 0
+    total_probability: float = 0.0
+    wins: int = 0
+
+
+def add_calibration(bins: list[CalibrationBin], probability: float, won: bool) -> None:
+    interval = bins[min(len(bins) - 1, int(probability * len(bins)))]
+    interval.matches += 1
+    interval.total_probability += probability
+    interval.wins += int(won)
+
+
 @dataclass(frozen=True)
 class Metrics:
     brier_score: float

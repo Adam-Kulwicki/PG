@@ -1,0 +1,5 @@
+numpy==1.26.4
+scikit-learn==1.6.1
+xgboost-cpu==2.1.4 ; sys_platform == "linux" and platform_machine == "x86_64"
+xgboost==2.1.4 ; sys_platform != "linux" or platform_machine != "x86_64"
+matplotlib==3.9.4

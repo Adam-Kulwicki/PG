@@ -10,9 +10,18 @@ from datetime import datetime, timedelta
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Optional, TextIO
+from typing import Optional, Protocol, TextIO
 
 from .elo import EloParameters, decay_rating, form_rating_bonus, update_ratings, win_probability
+
+
+class MatchProbabilityModel(Protocol):
+    """Interfejs modelu używany przy zamianie terminarza na prognozy."""
+
+    @property
+    def as_of(self) -> Optional[datetime]: ...
+
+    def probability(self, team_a: str, team_b: str, at: datetime) -> float: ...
 
 
 @dataclass(frozen=True)

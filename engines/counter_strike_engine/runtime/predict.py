@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from ..dataloader import _timestamp, fetch_match, fetch_matches
-from ..core.model import ModelState, write_atomic
+from ..core.model import MatchProbabilityModel, ModelState, write_atomic
 from ..training.train import load_model_state
 
 
@@ -86,7 +86,7 @@ def verify_match_identity(model: ModelState, api_url: str) -> None:
 
 
 def predict_matches(
-    model: ModelState, matches: Iterable[dict], generated_at: datetime
+    model: MatchProbabilityModel, matches: Iterable[dict], generated_at: datetime
 ) -> list[MatchPrediction]:
     """Oblicza wszystkie prognozy dla tego samego momentu wygenerowania."""
     if generated_at.utcoffset() is None:
@@ -157,7 +157,13 @@ def write_predictions(
     write_atomic(output, write)
 
 
-def publish_predictions(api_url: str, predictions: Iterable[MatchPrediction]) -> tuple[int, int]:
+def publish_predictions(
+    api_url: str,
+    predictions: Iterable[MatchPrediction],
+    *,
+    model_name: str = MODEL_NAME,
+    model_version: str = MODEL_VERSION,
+) -> tuple[int, int]:
     """Zwraca liczbę potwierdzonych prognoz i meczów pominiętych po starcie."""
     endpoint = f"{api_url.rstrip('/')}/api/v1/predictions"
     published = skipped = 0
@@ -169,8 +175,8 @@ def publish_predictions(api_url: str, predictions: Iterable[MatchPrediction]) ->
 
         payload = {
             "match_id": prediction.match_id,
-            "model_name": MODEL_NAME,
-            "model_version": MODEL_VERSION,
+            "model_name": model_name,
+            "model_version": model_version,
             "prob_home": prediction.probability_a,
             "prob_draw": 0.0,
             "prob_away": prediction.probability_b,

@@ -4,19 +4,19 @@ import argparse
 import json
 import sqlite3
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from ..dataloader import _timestamp
 from ..core.model import ModelState
 from ..runtime.predict import MODEL_NAME, MODEL_VERSION, MatchPrediction
-from .report import ScoreAccumulator
+from .report import CALIBRATION_BINS, CalibrationBin, ScoreAccumulator, add_calibration
 from ..training.train import DATA_DIR
 
 
 MONITOR_PATH = DATA_DIR / "monitor.sqlite3"
-CALIBRATION_BINS = 10
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS forecasts (
     id INTEGER PRIMARY KEY,
@@ -82,13 +82,6 @@ FROM eligible WHERE position = 1 ORDER BY match_id
 """
 
 
-@dataclass
-class CalibrationBin:
-    matches: int = 0
-    total_probability: float = 0.0
-    wins: int = 0
-
-
 def _utc_iso(value: datetime) -> str:
     """Ujednolica zapis, żeby porównywanie dat w bazie zachowało porządek czasu."""
     if value.utcoffset() is None:
@@ -97,13 +90,23 @@ def _utc_iso(value: datetime) -> str:
 
 
 def archive_cycle(
-    path: Path, api_url: str, model: ModelState, predictions: list[MatchPrediction]
+    path: Path,
+    api_url: str,
+    model: ModelState,
+    predictions: list[MatchPrediction],
+    *,
+    model_name: str = MODEL_NAME,
+    model_version: str = MODEL_VERSION,
+    model_configuration: Optional[dict] = None,
 ) -> None:
     """Dopisuje prognozy oraz synchronizuje wyniki tylko dla śledzonych meczów."""
     if model.as_of is None or model.result_history is None:
         raise ValueError("Monitoring wymaga stanu modelu z historią wyników")
     source = api_url.rstrip("/")
-    config = json.dumps(asdict(model.configuration), sort_keys=True, allow_nan=False)
+    config = json.dumps(
+        asdict(model.configuration) if model_configuration is None else model_configuration,
+        sort_keys=True, allow_nan=False,
+    )
     model_as_of = _utc_iso(model.as_of)
     forecast_rows = []
     for prediction in predictions:
@@ -113,7 +116,7 @@ def archive_cycle(
             raise ValueError(f"Niezgodny czas prognozy meczu {prediction.match_id}")
         forecast_rows.append((
             source, prediction.match_id, starts_at, predicted_at, prediction.team_a_id, prediction.team_b_id,
-            prediction.probability_a, prediction.probability_b, MODEL_NAME, MODEL_VERSION, config, model_as_of,
+            prediction.probability_a, prediction.probability_b, model_name, model_version, config, model_as_of,
         ))
 
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -160,10 +163,7 @@ def summarize(path: Path, api_url: str) -> dict:
             scores, bins = groups[key]
             won = team_a == winner
             scores.add(probability, won)
-            interval = bins[min(CALIBRATION_BINS - 1, int(probability * CALIBRATION_BINS))]
-            interval.matches += 1
-            interval.total_probability += probability
-            interval.wins += int(won)
+            add_calibration(bins, probability, won)
     return {key: (scores.metrics(), bins) for key, (scores, bins) in groups.items()}
 
 

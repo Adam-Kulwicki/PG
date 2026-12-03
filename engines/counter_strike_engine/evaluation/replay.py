@@ -88,7 +88,7 @@ def sort_events(events: list[MatchEvent]) -> list[MatchEvent]:
 def _map_score(match: dict[str, str]) -> Optional[tuple[int, int]]:
     """Zwraca wynik map, jeśli historia zawiera tę parę wartości."""
     maps_a, maps_b = (match.get(column, "") for column in MAP_SCORE_COLUMNS)
-    if not maps_a and not maps_b:
+    if not maps_a or not maps_b:
         return None
     try:
         return int(maps_a), int(maps_b)
@@ -101,6 +101,8 @@ def apply_events(
     model: ModelState,
     publish: Optional[Callable[[Prediction], None]] = None,
     prediction_from: Optional[datetime] = None,
+    *,
+    on_result: Optional[Callable[[dict[str, str]], None]] = None,
 ) -> None:
     """Przetwarza wyniki i opcjonalnie przekazuje prognozy z chwili startu."""
     for at, result_available, match in events:
@@ -112,6 +114,8 @@ def apply_events(
             try:
                 map_score = _map_score(match) if model.configuration.score_margin else None
                 model.record_result(match_id, team_a, team_b, winner == team_a, at, map_score)
+                if on_result is not None:
+                    on_result(match)
             except ValueError as error:
                 raise ValueError(f"Mecz {match_id}. {error}") from error
             continue

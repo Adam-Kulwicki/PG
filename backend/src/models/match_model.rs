@@ -347,7 +347,7 @@ pub struct MatchOdds {
 }
 
 /// Widok meczu zwracany przez `GET /api/v1/matches` oraz `GET /api/v1/matches/{id}`,
-/// wzbogacony o nazwy uczestników, polimorficzne `match_details` i kursy `MARKET_AVG`.
+/// wzbogacony o nazwy uczestników, polimorficzne `match_details`, `external_ids` i kursy `MARKET_AVG`.
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct MatchWithDetailsDto {
     #[schema(example = 4)]
@@ -389,6 +389,9 @@ pub struct MatchWithDetailsDto {
     /// Szczegóły specyficzne dla dyscypliny (rozróżniane polem `sport_type`).
     #[schema(value_type = MatchDetails)]
     pub match_details: Json<MatchDetails>,
+    /// Identyfikatory meczu u zewnętrznych dostawców (np. `{"nhl_game_id": 2025020001}`).
+    #[schema(value_type = Object, example = json!({"nhl_game_id": 2025020001}))]
+    pub external_ids: Json<Value>,
     /// Kurs `MARKET_AVG` na wygraną gospodarza (`null`, jeśli brak kursów).
     #[schema(example = 2.65)]
     pub odds_home: Option<Decimal>,

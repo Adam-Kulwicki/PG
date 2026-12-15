@@ -206,7 +206,12 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
     let match_dto_props = schemas["MatchWithDetailsDto"]["properties"]
         .as_object()
         .expect("brak properties w schemacie MatchWithDetailsDto");
-    for field in ["competition_code", "home_short_code", "away_short_code"] {
+    for field in [
+        "competition_code",
+        "home_short_code",
+        "away_short_code",
+        "external_ids",
+    ] {
         assert!(
             match_dto_props.contains_key(field),
             "MatchWithDetailsDto powinno udostępniać pole {field}"

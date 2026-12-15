@@ -1,6 +1,6 @@
 # B.A.N.K.R.U.T. — Backend (`Rust / Axum`)
 
-Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `tokio`), odpowiadający za przechowywanie i synchronizację danych sportowych dla 4 dyscyplin (`FOOTBALL`, `BASKETBALL`, `TENNIS`, `CS2`), konta ludzkich typerów (rejestracja/logowanie **Argon2id + JWT** z wylogowaniem i dezaktywacją tokenów), przyjmowanie prognoz z silników predykcyjnych, automatyczną wycenę kursów `MARKET_AVG`, transakcyjną giełdę zakładów, rozgrywkę w czasie rzeczywistym przez WebSocket oraz izolowany backtesting historycznych sezonów.
+Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `tokio`), odpowiadający za przechowywanie i synchronizację danych sportowych dla 5 dyscyplin (`FOOTBALL`, `BASKETBALL`, `TENNIS`, `CS2`, `HOCKEY`), konta ludzkich typerów (rejestracja/logowanie **Argon2id + JWT** z wylogowaniem i dezaktywacją tokenów), przyjmowanie prognoz z silników predykcyjnych, automatyczną wycenę kursów `MARKET_AVG`, transakcyjną giełdę zakładów, rozgrywkę w czasie rzeczywistym przez WebSocket oraz izolowany backtesting historycznych sezonów.
 
 ---
 
@@ -27,9 +27,10 @@ Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `toki
   * `202611260001_add_cs2_sport.sql` — rozszerzenie ograniczeń `CHECK (sport IN (...))` w tabelach `competitions`, `participants` i `prediction_models` o dyscyplinę `CS2`.
   * `202611290001_init_users_and_user_bets.sql` — tabele `users` (unikalne case-insensitive indeksy `LOWER(username)` i `LOWER(email)`, `password_hash`, `role` w `('USER', 'ADMIN')`, `token_version`, `initial_bankroll`, `current_bankroll`), `revoked_tokens` (dezaktywowane `jti` z `expires_at`) oraz `user_bets` (`UNIQUE (user_id, match_id)`).
   * `202611300001_init_nba_players_and_injuries.sql` — tabele `nba_player_season_stats` (`UNIQUE (season, nba_player_id)` — 10 metryk zaawansowanych zawodników z `leaguedashplayerstats` pod `prepare_data.py`) oraz `nba_player_injuries` (`UNIQUE (team_short_code, player_name)` — bieżący snapshot kontuzji i zawieszeń NBA z publicznego API ESPN).
+  * `202612150001_add_hockey_sport.sql` — rozszerzenie ograniczeń `CHECK (sport IN (...))` w tabelach `competitions`, `participants` i `prediction_models` o dyscyplinę `HOCKEY` oraz dodanie indeksu GIN `idx_matches_external_ids_gin` na `matches(external_ids)`.
 
 ### Warstwa ETL / Ingest (`src/ingest/`)
-* **Cykliczny harmonogram w tle** (`spawn_scheduler`) uruchamiany przy starcie serwera (sterowany przez `INGEST_ENABLED` oraz `INGEST_INTERVAL_MINUTES`, min. 1 min), synchronizujący kolejno `["football", "basketball", "tennis", "cs2"]` — dane historyczne pobierane są raz na dyscyplinę (do pierwszego udanego importu), a awaria jednego źródła nie blokuje pozostałych. Możliwe jest również ręczne wyzwalanie przez REST API.
+* **Cykliczny harmonogram w tle** (`spawn_scheduler`) uruchamiany przy starcie serwera (sterowany przez `INGEST_ENABLED` oraz `INGEST_INTERVAL_MINUTES`, min. 1 min), synchronizujący kolejno `["football", "basketball", "tennis", "cs2", "hockey"]` — dane historyczne pobierane są raz na dyscyplinę (do pierwszego udanego importu), a awaria jednego źródła nie blokuje pozostałych. Możliwe jest również ręczne wyzwalanie przez REST API.
 * **Wspólna obsługa HTTP, normalizacja i zapis (`src/ingest/mod.rs`):**
   * `fetch_text` (ponawianie zapytań po `429 Too Many Requests` — do 3 razy po 60 s) oraz `fetch_text_with_timeout` (własny limit czasu i ponawianie z rosnącym opóźnieniem przy timeoutcie, błędzie połączenia, `429` i `5xx`).
   * Wspólna normalizacja etykiet sezonów (`normalize_season_label`, `short_season_label`, `full_season_label`).
@@ -54,9 +55,13 @@ Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `toki
   * **PandaScore Free (`pandascore.rs`):** terminarz (`/csgo/matches/upcoming`), mecze `LIVE` (`/csgo/matches/running`), wyniki z ostatnich 14 dni (`/csgo/matches/past` z zakresem ISO 8601 `Z`, do 10 stron × 100 rekordów), mapowanie walkowera bez zwycięzcy na `CANCELLED` (zwrot `VOID` w rozliczeniu) oraz pobieranie składów turniejowych z `https://api.pandascore.co/tournaments/{id}/rosters` (do 20 turniejów na cykl).
   * **Kaggle CSV (`ektarr/counter-strike-pro-matches`, `cs2_tier1_games.csv`, `kaggle_csv.rs`):** historia i wzbogacanie meczów o dokładne rundy map (`is_total == false`), wynik serii, 5-osobowe składy i statystyki graczy (`kills`, `deaths`, `assists`, `adr`, `kast`, `kddiff` z wierszy `is_total == true`). Przy podanym `KAGGLE_API_TOKEN` automatycznie sprawdza `currentVersionNumber` przez Kaggle REST API i pobiera plik (obsługa czystego CSV oraz archiwum ZIP) do lokalnego cache `data/cs2_games.csv` (+ `data/cs2_games.csv.version`) wyłącznie przy zmianie wersji lub braku pliku; bez tokenu potrafi wczytać ręcznie umieszczony plik `data/cs2_games.csv` podczas importu z `history=true`.
   * Normalizacja aliasów drużyn CS2 (`teams.rs`, np. `NaVi` → `Natus Vincere`, `VP` → `Virtus.pro`) oraz symetryczne, bezstratne scalanie `MatchDetails::Cs2` w `store_matches`.
+* **Hokej na lodzie — NHL (`src/ingest/hockey/`):** pełna integracja NHL **bez kluczy API** z publicznego `https://api-web.nhle.com/v1/schedule/{YYYY-MM-DD}`:
+  * Iteracja tygodniowa po `nextStartDate` (zero duplikatów, automatyczna obsługa historycznych sezonów od `INGEST_NHL_START_SEASON`, w tym sezonów pandemicznych 2019–2020 i 2020–2021, filtrowanie `gameType` `2` Regular Season + `3` Playoffs, pomijanie Preseason i `TBD`).
+  * Zapis końcowych bramek (rynek `12` Moneyline z OT/SO), `outcome_type` (`"REG"` / `"OT"` / `"SO"`), lokalnej daty ligowej `game_date` pod `DAYS_REST`/`IS_B2B`, `season_type`, `is_neutral_site` oraz `external_ids: {"nhl_game_id": <int>}`.
+  * Normalizacja kodów i nazw drużyn (`teams.rs`): rozdzielenie historycznej franczyzy `ARI` (`Arizona Coyotes`) od `UTA` (`Utah Mammoth`, ujednolicenie `"Utah Hockey Club"` → `"Utah Mammoth"`).
 
 ### Giełda zakładów, kursy, rozliczenia i backtester (`src/domain/`)
-* **Wyliczanie kursów (`odds.rs`):** automatyczne przeliczanie prawdopodobieństw na kursy bukmacherskie `MARKET_AVG` z konfigurowalną marżą `BOOKMAKER_MARGIN` (domyślnie `0.05`, wzór $O = \frac{1}{p(1 + m)}$, zaokrąglenie do 2 miejsc i przycinanie do `[1.01, 100.00]`, rynek `1X2` dla piłki nożnej oraz `12` z `odds_draw = null` dla koszykówki, tenisa i CS2) przy każdym `POST /api/v1/predictions` — zarówno dla meczów `SCHEDULED`, jak i `FINISHED` (pod backtester).
+* **Wyliczanie kursów (`odds.rs`):** automatyczne przeliczanie prawdopodobieństw na kursy bukmacherskie `MARKET_AVG` z konfigurowalną marżą `BOOKMAKER_MARGIN` (domyślnie `0.05`, wzór $O = \frac{1}{p(1 + m)}$, zaokrąglenie do 2 miejsc i przycinanie do `[1.01, 100.00]`, rynek `1X2` dla piłki nożnej oraz `12` z `odds_draw = null` dla koszykówki, tenisa, CS2 i hokeja) przy każdym `POST /api/v1/predictions` — zarówno dla meczów `SCHEDULED`, jak i `FINISHED` (pod backtester).
 * **Transakcyjne przyjmowanie zakładów ACID (`betting_exchange.rs`):**
   * Wspólna logika walidacji (`Selection`, `validate_stake`, `check_bettable`, `expected_value`) dla agentów AI (`place_bet` → `bets`) i ludzkich typerów (`place_user_bet` → `user_bets`).
   * Blokada wiersza portfela (`SELECT ... FOR UPDATE`), serializująca równoległe zakłady jednego gracza/agenta, oraz `FOR SHARE OF m` na meczu.
@@ -81,7 +86,7 @@ Centralny serwis backendowy napisany w języku **Rust** (`axum` + `sqlx` + `toki
 * **Logowanie (`tracing` + `tracing-appender`):** kolorowy formatter `ColoredLogFormatter` (`INFO` zielony, `WARN` żółty, `ERROR` czerwony, `DEBUG` cyjan, `TRACE` magenta) dla `stdout` (`LOG_COLOR`, dom. `true`) oraz opcjonalnego zapisu do dziennych plików `backend.log.YYYY-MM-DD` z rotacją (`LOG_TO_FILE`, `LOG_FILE_COLOR` dom. `true` pod `tail -f`, `LOG_DIR`, `LOG_MAX_FILES`), poziom sterowany przez `RUST_LOG`.
 
 ### Testy i CI/CD
-* Zestaw **66 testów** w 11 plikach w `tests/`: `auth.rs`, `backtester.rs`, `betting_exchange.rs`, `openapi.rs`, `predictions.rs`, `settlement.rs`, `ingest_football.rs`, `ingest_basketball.rs`, `ingest_tennis.rs`, `ingest_cs2.rs`, `logging.rs` oraz **11 plików `tests/fixtures/`** (`nba_base_sample.json`, `nba_advanced_sample.json`, `nba_schedule_sample.json`, `nba_scoreboard_sample.json`, `nba_player_stats_sample.json`, `espn_nba_injuries_sample.json`, `football_data_uk_e0_sample.csv`, `clubelo_team_page_sample.html`, `clubelo_home_and_fixtures_sample.html`, `clubelo_archive_sample.csv`, `cs2_kaggle_sample.csv`) — obejmujący m.in. Argon2id, walidację danych rejestracji, JWT (`jti`, `token_version`, wygaśnięcie, weryfikacja `HS256`), `football-data.co.uk`, `clubelo.com` (`D - 1` i kalibrację archiwum `EloRatings.csv`), `stats.nba.com` (`teamgamelogs` i `leaguedashplayerstats`), `cdn.nba.com` (`scheduleLeagueV2` i `todaysScoreboard`), ESPN NBA injuries, TheSportsDB, Sackmanna, ESPN Tennis, Kaggle CS2 CSV (raw + ZIP + filtr roku), PandaScore, konfigurację roku startowego, deduplikację/scalanie, wyliczanie kursów, walidację stawek, wirtualne portfele backtestera, rotację logów i pełny kontrakt OpenAPI (wraz z asercjami nieujawniania `api_key`, `password_hash`, `token_version` i `email` w rankingu).
+* Zestaw **73 testów** w 12 plikach w `tests/`: `auth.rs`, `backtester.rs`, `betting_exchange.rs`, `openapi.rs`, `predictions.rs`, `settlement.rs`, `ingest_football.rs`, `ingest_basketball.rs`, `ingest_tennis.rs`, `ingest_cs2.rs`, `ingest_hockey.rs`, `logging.rs` oraz **12 plików `tests/fixtures/`** (`nba_base_sample.json`, `nba_advanced_sample.json`, `nba_schedule_sample.json`, `nba_scoreboard_sample.json`, `nba_player_stats_sample.json`, `espn_nba_injuries_sample.json`, `football_data_uk_e0_sample.csv`, `clubelo_team_page_sample.html`, `clubelo_home_and_fixtures_sample.html`, `clubelo_archive_sample.csv`, `cs2_kaggle_sample.csv`, `nhl_schedule_sample.json`) — obejmujący m.in. Argon2id, walidację danych rejestracji, JWT (`jti`, `token_version`, wygaśnięcie, weryfikacja `HS256`), `football-data.co.uk`, `clubelo.com` (`D - 1` i kalibrację archiwum `EloRatings.csv`), `stats.nba.com` (`teamgamelogs` i `leaguedashplayerstats`), `cdn.nba.com` (`scheduleLeagueV2` i `todaysScoreboard`), ESPN NBA injuries, TheSportsDB, Sackmanna, ESPN Tennis, Kaggle CS2 CSV (raw + ZIP + filtr roku), PandaScore, publiczne API NHL (`REG`/`OT`/`SO`, normalizację `ARI`/`UTA`), konfigurację roku startowego, deduplikację/scalanie, wyliczanie kursów, walidację stawek, wirtualne portfele backtestera, rotację logów i pełny kontrakt OpenAPI (wraz z asercjami nieujawniania `api_key`, `password_hash`, `token_version` i `email` w rankingu).
 * Workflow GitHub Actions:
   * `.github/workflows/backend-check.yml` (`pull_request` na `dev`/`prod` oraz `workflow_call`): `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test --locked`.
   * `.github/workflows/backend-build.yml` (`push` na `dev`/`prod`): wywołuje `backend-check.yml`, buduje natywne obrazy Multi-Arch (`linux/amd64`, `linux/arm64`) oraz scala manifest w `ghcr.io` pod tagi `:dev`, `:prod` i `:latest` dla `prod`.
@@ -240,7 +245,8 @@ backend/
 │   ├── 202611010003_init_agents_bets.sql
 │   ├── 202611260001_add_cs2_sport.sql
 │   ├── 202611290001_init_users_and_user_bets.sql
-│   └── 202611300001_init_nba_players_and_injuries.sql
+│   ├── 202611300001_init_nba_players_and_injuries.sql
+│   └── 202612150001_add_hockey_sport.sql
 ├── tests/                      # Testy jednostkowe i domenowe (cargo test)
 │   ├── fixtures/
 │   │   ├── clubelo_archive_sample.csv
@@ -253,13 +259,15 @@ backend/
 │   │   ├── nba_base_sample.json
 │   │   ├── nba_player_stats_sample.json
 │   │   ├── nba_schedule_sample.json
-│   │   └── nba_scoreboard_sample.json
+│   │   ├── nba_scoreboard_sample.json
+│   │   └── nhl_schedule_sample.json
 │   ├── auth.rs
 │   ├── backtester.rs
 │   ├── betting_exchange.rs
 │   ├── ingest_basketball.rs
 │   ├── ingest_cs2.rs
 │   ├── ingest_football.rs
+│   ├── ingest_hockey.rs
 │   ├── ingest_tennis.rs
 │   ├── logging.rs
 │   ├── openapi.rs
@@ -279,7 +287,7 @@ backend/
     ├── models/
     │   ├── mod.rs
     │   ├── basketball.rs       # NbaPlayerStatsDto, NbaPlayerInjuryDto
-    │   ├── match_model.rs      # Match, MatchOdds, MatchWithDetailsDto, MatchDetails i statystyki 4 sportów
+    │   ├── match_model.rs      # Match, MatchOdds, MatchWithDetailsDto, MatchDetails i statystyki 5 sportów
     │   ├── participant.rs      # Competition, Participant
     │   ├── prediction.rs       # PredictionModel, Prediction, CreatePredictionDto
     │   ├── bet.rs              # Agent, Bet
@@ -321,11 +329,15 @@ backend/
         │   ├── nba_cdn.rs      # cdn.nba.com (scheduleLeagueV2.json, todaysScoreboard_00.json)
         │   └── espn_injuries.rs    # Publiczne API ESPN (raport kontuzji i zawieszeń NBA)
         ├── tennis.rs           # Mirror Sackmanna + ESPN Scoreboard
-        └── cs2/                # Counter-Strike 2 (hybryda)
-            ├── mod.rs          # Orkiestracja sync()
-            ├── kaggle_csv.rs   # Pobieranie z kontrolą wersji (ZIP/CSV) i parser Kaggle CSV
-            ├── pandascore.rs   # Klient PandaScore Free (/csgo/* i /tournaments/{id}/rosters)
-            └── teams.rs        # Normalizacja aliasów drużyn CS2
+        ├── cs2/                # Counter-Strike 2 (hybryda)
+        │   ├── mod.rs          # Orkiestracja sync()
+        │   ├── kaggle_csv.rs   # Pobieranie z kontrolą wersji (ZIP/CSV) i parser Kaggle CSV
+        │   ├── pandascore.rs   # Klient PandaScore Free (/csgo/* i /tournaments/{id}/rosters)
+        │   └── teams.rs        # Normalizacja aliasów drużyn CS2
+        └── hockey/             # Hokej na lodzie — NHL bez klucza API
+            ├── mod.rs          # Orkiestracja sync() i iteracja tygodniowa po sezonach
+            ├── nhl_api.rs      # Parser publicznego API api-web.nhle.com/v1/schedule/{date}
+            └── teams.rs        # Kanoniczne kody i nazwy drużyn NHL (ARI/UTA)
 ```
 
 ---
@@ -349,7 +361,7 @@ backend/
 | `GET` | `/api/v1/users/me/bets` | `Bearer` | `200 OK` | Historia kuponów zalogowanego typera (opcjonalne `?status=...&limit=...&offset=...`) |
 | `GET` | `/api/v1/users/{id}/bets` | `Bearer` (`ADMIN`) | `200 OK` | Historia kuponów wybranego typera po `id` — wyłącznie dla roli `ADMIN` |
 | `GET` | `/api/v1/matches` | Public | `200 OK` | Lista meczów z opcjonalnym filtrowaniem (`sport`, `competition`, `status`, `season`), paginacją (`limit`, `offset`) i zakresem dat (`date_from`, `date_to`) |
-| `GET` | `/api/v1/matches/{id}` | Public | `200 OK` | Szczegóły pojedynczego meczu z kodami drużyn (`short_code`), kursami `MARKET_AVG` i `match_details` |
+| `GET` | `/api/v1/matches/{id}` | Public | `200 OK` | Szczegóły pojedynczego meczu z kodami drużyn (`short_code`), `external_ids`, kursami `MARKET_AVG` i `match_details` |
 | `GET` | `/api/v1/basketball/players` | Public | `200 OK` | Sezonowe statystyki zaawansowane zawodników NBA (`leaguedashplayerstats` + bieżący `injury_status`) |
 | `GET` | `/api/v1/basketball/injuries` | Public | `200 OK` | Bieżący raport kontuzji i zawieszeń zawodników NBA z ESPN (opcjonalne `?team=...&status=...`) |
 | `GET` | `/api/v1/agents` | Public | `200 OK` | Lista zarejestrowanych agentów (bez `api_key`) |
@@ -381,7 +393,7 @@ Sprawdza połączenie z PostgreSQL (`SELECT 1`) i zwraca liczbę aktywnych odbio
 ```
 
 #### `GET /docs` oraz `GET /api-docs/openapi.json`
-Interaktywna dokumentacja Swagger UI (`/docs`, z poprawionym arkuszem `/docs/index.css`) ładująca pełną specyfikację OpenAPI 3 (wraz ze schematami `MatchDetails` dla 4 dyscyplin, schematem autoryzacji `bearer_auth` JWT, formatem błędów i skrótem protokołu WebSocket) z `/api-docs/openapi.json`.
+Interaktywna dokumentacja Swagger UI (`/docs`, z poprawionym arkuszem `/docs/index.css`) ładująca pełną specyfikację OpenAPI 3 (wraz ze schematami `MatchDetails` dla 5 dyscyplin, schematem autoryzacji `bearer_auth` JWT, formatem błędów i skrótem protokołu WebSocket) z `/api-docs/openapi.json`.
 
 #### `POST /api/v1/auth/register` oraz `POST /api/v1/auth/login`
 Rejestruje nowe konto typera (`username`: `3..=40` znaków `[A-Za-z0-9_-]`, `email`, `password`: `8..=128` znaków) lub loguje istniejącego użytkownika po `identifier` (`username` albo `email`, bez rozróżniania wielkości liter). Hasła są hashowane algorytmem **Argon2id** w `spawn_blocking`, a kapitał startowy pochodzi wyłącznie z `USER_INITIAL_BANKROLL`.
@@ -441,20 +453,21 @@ Wymaga tokenu JWT konta z rolą `ADMIN` (`401` bez tokenu, `403 FORBIDDEN` dla r
 #### `GET /api/v1/matches`
 Zwraca listę meczów (`MatchWithDetailsDto`) posortowaną rosnąco po `match_date`, a następnie `id` (`ORDER BY m.match_date ASC, m.id ASC`), wraz z nazwami uczestników i kursami `MARKET_AVG` (`odds_home`, `odds_draw`, `odds_away` — `null`, jeśli mecz nie ma jeszcze kursów).
 * **Opcjonalne parametry query:**
-  * `sport` — `FOOTBALL`, `BASKETBALL`, `TENNIS` lub `CS2` (wielkość liter bez znaczenia)
-  * `competition` — kod rozgrywek (`competitions.external_code`, wielkość liter bez znaczenia), np. `NBA`, `EUROLEAGUE`, `PL`, `ATP`
+  * `sport` — `FOOTBALL`, `BASKETBALL`, `TENNIS`, `CS2` lub `HOCKEY` (wielkość liter bez znaczenia)
+  * `competition` — kod rozgrywek (`competitions.external_code`, wielkość liter bez znaczenia), np. `NBA`, `EUROLEAGUE`, `PL`, `ATP`, `NHL`
   * `status` — `SCHEDULED`, `LIVE`, `FINISHED`, `POSTPONED` lub `CANCELLED` (wielkość liter bez znaczenia)
   * `season` — dokładna etykieta sezonu z bazy, np. `2024-2025`, `2026`, `2026-2027`
   * `limit` — maksymalna liczba wyników na stronę (przycinana do zakresu `1..=5000`, `MAX_MATCHES_LIMIT = 5000`; brak parametru = wszystkie pasujące mecze)
   * `offset` — przesunięcie wyników do paginacji (domyślnie `0`; wartości ujemne sprowadzane do `0`)
   * `date_from` — dolna granica daty meczu w UTC w formacie RFC 3339 (`match_date >= date_from`), np. `2024-10-01T00:00:00Z`
   * `date_to` — górna granica daty meczu w UTC w formacie RFC 3339 (`match_date <= date_to`), np. `2025-05-01T00:00:00Z`
-* **Pola `MatchWithDetailsDto`:** `id`, `sport`, `competition_code`, `competition_name`, `season`, `match_date`, `status`, `home_participant_id`, `home_name`, `home_short_code`, `away_participant_id`, `away_name`, `away_short_code`, `home_score`, `away_score`, `winner`, `match_details`, `odds_home`, `odds_draw`, `odds_away`.
+* **Pola `MatchWithDetailsDto`:** `id`, `sport`, `competition_code`, `competition_name`, `season`, `match_date`, `status`, `home_participant_id`, `home_name`, `home_short_code`, `away_participant_id`, `away_name`, `away_short_code`, `home_score`, `away_score`, `winner`, `match_details`, `external_ids`, `odds_home`, `odds_draw`, `odds_away`.
 * **Polimorficzna struktura `match_details` (rozpoznawana po `sport_type`):**
   * `"football"`: `ht_home`, `ht_away`, `round` oraz opcjonalnie `home_stats` / `away_stats` (`FootballTeamStats`: `xg`, `shots`, `shots_on_target`, `corners`, `fouls`, `yellow_cards`, `red_cards`) i `pre_match_elo` (`FootballPreMatchElo`: `home_elo`, `away_elo`, `elo_diff`, `home_rank`, `away_rank`, `clubelo_prob_home`, `clubelo_prob_draw`, `clubelo_prob_away`),
   * `"basketball"`: `quarters`, `overtime` oraz opcjonalnie `game_date` (kalendarzowa data meczu `"YYYY-MM-DD"` w czasie ligi pod `DAYS_REST`/`IS_B2B`), `is_neutral_site` (teren neutralny pod ELO), `season_type` (`"Regular Season"` / `"Playoffs"`), `home_stats` i `away_stats` (`BasketballTeamStats` — 21 statystyk `Base`: `min`, `fgm`, `fga`, `fg_pct`, `fg3m`, `fg3a`, `fg3_pct`, `ftm`, `fta`, `ft_pct`, `oreb`, `dreb`, `reb`, `ast`, `tov`, `stl`, `blk`, `blka`, `pf`, `pfd`, `plus_minus` oraz 9 metryk `Advanced`: `off_rating`, `def_rating`, `net_rating`, `pace`, `efg_pct`, `ts_pct`, `tm_tov_pct`, `oreb_pct`, `pie`),
   * `"tennis"`: `surface`, `best_of`, `sets`, `home_aces`, `away_aces`,
-  * `"cs2"`: opcjonalnie `best_of`, `tournament_name`, `tournament_tier`, `maps` (`Cs2MapResult`: `map_name`, `home_score`, `away_score`, `winner`), `home_roster` / `away_roster` (`Cs2Player`: `external_id`, `name`), `player_stats` (`Cs2PlayerStats`: `team_side`, `player_id`, `name`, `kills`, `deaths`, `assists`, `adr`, `kast`, `kddiff`) oraz `veto` (`Cs2VetoAction`: `order`, `team_side`, `action`, `map_name`).
+  * `"cs2"`: opcjonalnie `best_of`, `tournament_name`, `tournament_tier`, `maps` (`Cs2MapResult`: `map_name`, `home_score`, `away_score`, `winner`), `home_roster` / `away_roster` (`Cs2Player`: `external_id`, `name`), `player_stats` (`Cs2PlayerStats`: `team_side`, `player_id`, `name`, `kills`, `deaths`, `assists`, `adr`, `kast`, `kddiff`) oraz `veto` (`Cs2VetoAction`: `order`, `team_side`, `action`, `map_name`),
+  * `"hockey"`: opcjonalnie `outcome_type` (`"REG"`, `"OT"` lub `"SO"` dla zakończonych meczów), `game_date` (kalendarzowa data meczu `"YYYY-MM-DD"` w czasie ligi NHL pod `DAYS_REST`/`IS_B2B`), `season_type` (`"Regular Season"` / `"Playoffs"`) oraz `is_neutral_site` (teren neutralny, np. NHL Global Series).
 
 #### `GET /api/v1/matches/{id}`
 Zwraca szczegóły pojedynczego meczu (`MatchWithDetailsDto`) lub `404 Not Found`, jeśli mecz nie istnieje.
@@ -495,7 +508,7 @@ Zwraca ranking wszystkich zarejestrowanych agentów (`LeaderboardEntryDto`, tak�
 Zwraca pełną listę produkcyjnych zakładów (`Bet`) postawionych przez agenta o podanym `id`, posortowaną malejąco po `placed_at`.
 
 #### `POST /api/v1/predictions`
-Przyjmuje predykcję z silnika ML (automatycznie rejestruje model po parze `(model_name, model_version)` i wykonuje upsert po `(match_id, model_id)`), a następnie automatycznie wylicza i zapisuje (upsert) kursy `MARKET_AVG` w `match_odds` z użyciem `BOOKMAKER_MARGIN` — rynek `1X2` dla `FOOTBALL`, rynek `12` (`odds_draw = null`) dla `BASKETBALL`, `TENNIS` i `CS2` (zarówno dla meczów `SCHEDULED`, jak i `FINISHED` pod backtester). Jeśli mecz ma status `SCHEDULED`, rozgłasza zdarzenie `MATCH_OPPORTUNITY` do wszystkich agentów podpiętych przez WebSocket.
+Przyjmuje predykcję z silnika ML (automatycznie rejestruje model po parze `(model_name, model_version)` i wykonuje upsert po `(match_id, model_id)`), a następnie automatycznie wylicza i zapisuje (upsert) kursy `MARKET_AVG` w `match_odds` z użyciem `BOOKMAKER_MARGIN` — rynek `1X2` dla `FOOTBALL`, rynek `12` (`odds_draw = null`) dla `BASKETBALL`, `TENNIS`, `CS2` i `HOCKEY` (zarówno dla meczów `SCHEDULED`, jak i `FINISHED` pod backtester). Jeśli mecz ma status `SCHEDULED`, rozgłasza zdarzenie `MATCH_OPPORTUNITY` do wszystkich agentów podpiętych przez WebSocket.
 * **Walidacja:** każde prawdopodobieństwo w `[0, 1]`, suma `prob_home + prob_draw + prob_away` w przedziale `1.0 ± 0.01`, `model_name` niepusty.
 * **Request body:**
   ```json
@@ -513,12 +526,12 @@ Przyjmuje predykcję z silnika ML (automatycznie rejestruje model po parze `(mod
 
 #### `POST /api/v1/ingest/{sport}`
 Uruchamia w tle (`tokio::spawn`) ręczny import danych sportowych i od razu zwraca `202 Accepted`.
-* **Parametr ścieżki `{sport}`:** `football`, `basketball`, `tennis`, `cs2` albo `all` (wielkość liter bez znaczenia; inna wartość zwraca `400 Bad Request`).
+* **Parametr ścieżki `{sport}`:** `football`, `basketball`, `tennis`, `cs2`, `hockey` albo `all` (wielkość liter bez znaczenia; inna wartość zwraca `400 Bad Request`).
 * **Opcjonalny parametr query:** `?history=true` (domyślnie `false` — pobiera również sezony historyczne).
 * **Odpowiedź (`202 Accepted`):**
   ```json
   {
-    "started": ["football", "basketball", "tennis", "cs2"],
+    "started": ["football", "basketball", "tennis", "cs2", "hockey"],
     "history": true
   }
   ```
@@ -546,7 +559,7 @@ Uruchamia symulację historyczną w tle na w pełni izolowanych wirtualnych port
     "initial_bankroll": 1000.00
   }
   ```
-  *(Tylko `season` jest wymagane; `sport` opcjonalny: `FOOTBALL`/`BASKETBALL`/`TENNIS`/`CS2`; `bet_window_ms` domyślnie `500`, maksymalnie `30000`; `initial_bankroll` opcjonalnie nadpisuje kapitał początkowy wszystkich wirtualnych portfeli w tej symulacji — brak oznacza użycie `agents.initial_bankroll` każdego agenta.)*
+  *(Tylko `season` jest wymagane; `sport` opcjonalny: `FOOTBALL`/`BASKETBALL`/`TENNIS`/`CS2`/`HOCKEY`; `bet_window_ms` domyślnie `500`, maksymalnie `30000`; `initial_bankroll` opcjonalnie nadpisuje kapitał początkowy wszystkich wirtualnych portfeli w tej symulacji — brak oznacza użycie `agents.initial_bankroll` każdego agenta.)*
 
 #### `GET /api/v1/simulation/backtest` oraz `/api/v1/simulation/backtest/runs...`
 Pozwalają pobrać wirtualne wyniki symulacji przechowywane w pamięci serwera (`MAX_STORED_RUNS = 20`, resetowane po restarcie backendu):
@@ -647,6 +660,7 @@ Wszystkie ustawienia aplikacji wczytywane są w `src/config.rs` (oraz w `src/mai
 | `INGEST_TENNIS_START_YEAR` | Nie | `None` *(2 ostatnie zakończone lata)* | Rok startowy historii tenisa dla archiwum Sackmanna (`start..current_year`, bieżący rok z ESPN; zastępuje przestarzałe `INGEST_TENNIS_YEARS`) |
 | `INGEST_TENNIS_TOURS` | Nie | `ATP` | Toury tenisowe do synchronizacji (`ATP`, `WTA`) |
 | `INGEST_CS2_START_YEAR` | Nie | `None` *(cały dataset CSV)* | Opcjonalny rok startowy filtrowania meczów CS2 z Kaggle CSV (`match_date.year() >= start_year`) |
+| `INGEST_NHL_START_SEASON` | Nie | `None` *(2 ostatnie zakończone sezony; w `.env.example`: `2018`)* | Rok startowy historii NHL dla `api-web.nhle.com/v1` (pobiera sezony `start..=current`, np. `2018`, `2018-19` lub `2018-2019`) |
 
 ---
 
@@ -685,7 +699,7 @@ BACKEND_IMAGE_TAG=prod docker compose up -d --no-build
 
 ### 2. Rozszerzenie danych i dyscyplin sportowych
 * [x] **4. dyscyplina sportowa — Counter-Strike 2 (`src/ingest/cs2/`):** Wdrożono migrację `202611260001_add_cs2_sport.sql`, wariant `MatchDetails::Cs2` (`maps`, `home_roster`/`away_roster`, `player_stats`, `veto`) oraz hybrydowy ingest z PandaScore Free i Kaggle CSV (`ektarr/counter-strike-pro-matches`).
-* [ ] **5. dyscyplina sportowa (pełne 5 dyscyplin):** Dodanie ostatniej, 5. dyscypliny do migracji (`CHECK` w `competitions` / `participants` / `prediction_models`), wariantu `MatchDetails` oraz nowego workera w `src/ingest/`.
+* [x] **5. dyscyplina sportowa — Hokej na lodzie / NHL (`src/ingest/hockey/`):** Wdrożono migrację `202612150001_add_hockey_sport.sql` (`CHECK` w `competitions` / `participants` / `prediction_models` + indeks GIN na `matches(external_ids)`), wariant `MatchDetails::Hockey` (`outcome_type` `REG`/`OT`/`SO`, `game_date`, `season_type`, `is_neutral_site`), wystawienie `external_ids` w `MatchWithDetailsDto` oraz bezkluczowy ingest NHL z `api-web.nhle.com/v1/schedule/{YYYY-MM-DD}`.
 * [x] **Zaawansowane statystyki i rankingi dla piłki nożnej (`src/ingest/football/`):** Wdrożono pobieranie `xG`, strzałów, rożnych, fauli i kartek z `football-data.co.uk` oraz przedmeczowych ratingów Elo (`D - 1`) i prognoz `/Fixtures` z `clubelo.com` dla Top 5 lig Europy (`PL, PD, BL1, SA, FL1`).
 * [x] **Wzbogacenie statystyk koszykówki pod `prepare_data.py` (`src/ingest/basketball/`, `/api/v1/basketball/*`):** Usunięto BALLDONTLIE na rzecz bezkluczowego NBA CDN (`scheduleLeagueV2.json` + `todaysScoreboard_00.json`), rozszerzono `stats.nba.com` o `leaguedashplayerstats` (`nba_player_season_stats`), dodano bieżący raport kontuzji i zawieszeń z ESPN (`nba_player_injuries`), wystawiono endpointy `GET /api/v1/basketball/players` i `GET /api/v1/basketball/injuries` oraz uzupełniono `GET /api/v1/matches` o `competition_code`, `home_short_code`, `away_short_code`, filtr `competition`, `game_date` i `is_neutral_site`.
 * [x] **Automatyczne wyliczanie kursów `MARKET_AVG` (`src/domain/odds.rs`):** Wdrożono wyliczanie kursów bukmacherskich w `POST /api/v1/predictions` na podstawie prawdopodobieństw modeli i marży `BOOKMAKER_MARGIN` (rynek `1X2` dla piłki i `12` dla koszykówki/tenisa/CS2, także dla meczów `FINISHED` pod backtester); opcjonalny web scraper kursów pozostaje kierunkiem rozwojowym.

@@ -181,6 +181,7 @@ fn openapi_spec_contains_all_endpoints_and_hides_agent_api_key() {
         "BASKETBALL",
         "TENNIS",
         "CS2",
+        "HOCKEY",
         "MARKET_AVG",
         "/ws/agent",
         "PLACE_BET",

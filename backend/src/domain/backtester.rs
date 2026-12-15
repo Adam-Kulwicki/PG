@@ -50,7 +50,7 @@ pub struct BacktestParams {
     /// Sezon do odtworzenia, np. `"2024-2025"` lub `"2026"` (wymagane, niepuste).
     #[schema(example = "2024-2025")]
     pub season: String,
-    /// Opcjonalny filtr dyscypliny: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"` lub `"CS2"`.
+    /// Opcjonalny filtr dyscypliny: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"`, `"CS2"` lub `"HOCKEY"`.
     #[schema(example = "FOOTBALL")]
     pub sport: Option<String>,
     /// Czas (ms) na zakłady agentów w każdym dniu symulacji (domyślnie `500`, maks. `30000`).

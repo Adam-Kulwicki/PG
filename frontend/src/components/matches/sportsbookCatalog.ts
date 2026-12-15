@@ -1,4 +1,10 @@
-import { Crosshair, Dribbble, Trophy, Volleyball } from 'lucide-react';
+import {
+  Crosshair,
+  Dribbble,
+  Snowflake,
+  Trophy,
+  Volleyball,
+} from 'lucide-react';
 
 export interface LeagueEntry {
   code: string;
@@ -20,6 +26,7 @@ export const POPULAR_LEAGUES: LeagueEntry[] = [
   { code: 'SA', name: 'Serie A', sport: 'FOOTBALL' },
   { code: 'FL1', name: 'Ligue 1', sport: 'FOOTBALL' },
   { code: 'NBA', name: 'NBA', sport: 'BASKETBALL' },
+  { code: 'NHL', name: 'NHL', sport: 'HOCKEY' },
   { code: 'ATP', name: 'ATP Tour', sport: 'TENNIS' },
   { code: 'WTA', name: 'WTA Tour', sport: 'TENNIS' },
 ];
@@ -60,5 +67,11 @@ export const SPORTS_TREE: SportTreeItem[] = [
     label: 'Counter-Strike 2',
     icon: Crosshair,
     leagues: [],
+  },
+  {
+    code: 'HOCKEY',
+    label: 'Hokej na lodzie',
+    icon: Snowflake,
+    leagues: [{ code: 'NHL', name: 'NHL', sport: 'HOCKEY' }],
   },
 ];

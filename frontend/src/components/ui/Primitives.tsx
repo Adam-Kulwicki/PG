@@ -98,6 +98,7 @@ export function SportBadge({ sport }: { sport: SportCode | string }) {
     BASKETBALL: 'Koszykówka',
     TENNIS: 'Tenis',
     CS2: 'CS2',
+    HOCKEY: 'Hokej',
   };
   const label = labels[sport.toUpperCase()] ?? sport;
   return (

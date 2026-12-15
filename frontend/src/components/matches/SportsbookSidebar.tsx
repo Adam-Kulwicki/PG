@@ -47,6 +47,7 @@ export function SportsbookSidebar({
     BASKETBALL: true,
     TENNIS: false,
     CS2: false,
+    HOCKEY: false,
   });
 
   const toggleExpand = (sportCode: string) => {

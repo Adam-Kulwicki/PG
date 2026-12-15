@@ -12,6 +12,7 @@
 pub mod basketball;
 pub mod cs2;
 pub mod football;
+pub mod hockey;
 pub mod tennis;
 
 use std::{collections::HashMap, time::Duration};
@@ -60,7 +61,7 @@ impl IngestedParticipant {
 /// Mecz znormalizowany do schematu bazy, gotowy do zapisu przez [`store_matches`].
 #[derive(Debug, Clone)]
 pub struct IngestedMatch {
-    /// "FOOTBALL", "BASKETBALL", "TENNIS" lub "CS2".
+    /// "FOOTBALL", "BASKETBALL", "TENNIS", "CS2" lub "HOCKEY".
     pub sport: &'static str,
     /// Unikalny kod rozgrywek (`competitions.external_code`), np. "PL".
     pub competition_code: String,
@@ -465,6 +466,30 @@ pub fn merge_match_details(existing: MatchDetails, incoming: MatchDetails) -> Ma
                 },
             }
         }
+        (
+            MatchDetails::Hockey {
+                outcome_type: old_outcome_type,
+                game_date: old_game_date,
+                season_type: old_season_type,
+                is_neutral_site: old_is_neutral_site,
+            },
+            MatchDetails::Hockey {
+                outcome_type: new_outcome_type,
+                game_date: new_game_date,
+                season_type: new_season_type,
+                is_neutral_site: new_is_neutral_site,
+            },
+        ) => MatchDetails::Hockey {
+            outcome_type: new_outcome_type.or(old_outcome_type),
+            game_date: new_game_date
+                .filter(|date| !date.trim().is_empty())
+                .or(old_game_date),
+            season_type: new_season_type.or(old_season_type),
+            is_neutral_site: match (old_is_neutral_site, new_is_neutral_site) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (old, new) => new.or(old),
+            },
+        },
         (_, incoming) => incoming,
     }
 }

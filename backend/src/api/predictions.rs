@@ -50,7 +50,7 @@ pub fn validate_probabilities(home: Decimal, draw: Decimal, away: Decimal) -> Ap
 ///
 /// * Waliduje prawdopodobieństwa: każde w przedziale [0, 1], suma prob_home + prob_draw + prob_away w 1.0 ± 0.01.
 ///
-/// * Wylicza i zapisuje kurs `MARKET_AVG` z marżą BOOKMAKER_MARGIN (rynek 1X2 dla FOOTBALL, rynek 12 z odds_draw = null dla BASKETBALL, TENNIS i CS2) — także dla meczów FINISHED pod backtester.
+/// * Wylicza i zapisuje kurs `MARKET_AVG` z marżą BOOKMAKER_MARGIN (rynek 1X2 dla FOOTBALL, rynek 12 z odds_draw = null dla BASKETBALL, TENNIS, CS2 i HOCKEY) — także dla meczów FINISHED pod backtester.
 ///
 /// * Dla meczów o statusie `SCHEDULED` publikuje zdarzenie `MATCH_OPPORTUNITY` do wszystkich agentów na /ws/agent.
 #[utoipa::path(

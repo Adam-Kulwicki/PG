@@ -116,6 +116,7 @@ body {
             "* **`BASKETBALL`** (rynek 12, bez remisu) — NBA bez kluczy API: stats.nba.com (teamgamelogs Base + Advanced, leaguedashplayerstats), cdn.nba.com (scheduleLeagueV2 + todaysScoreboard), ESPN (raport kontuzji); opcjonalnie Euroliga: TheSportsDB.\n\n",
             "* **`TENNIS`** (rynek 12, bez remisu) — ATP / WTA: archiwum Sackmanna oraz ESPN Scoreboard.\n\n",
             "* **`CS2`** (rynek 12, bez remisu) — PandaScore Free (/csgo/*) oraz Kaggle CSV (ektarr/counter-strike-pro-matches).\n\n",
+            "* **`HOCKEY`** (rynek 12, bez remisu) — NHL bez klucza API: api-web.nhle.com/v1 (/schedule/{YYYY-MM-DD}, Regular Season + Playoffs, REG/OT/SO).\n\n",
             "Kursy `MARKET_AVG` wyliczane są automatycznie w `POST /api/v1/predictions` ze wzoru `O = 1 / (p * (1 + m))` ",
             "(domyślna marża BOOKMAKER_MARGIN = 0.05, zakres 1.01–100.00).\n\n",
             "### Standardowy format błędów HTTP\n\n",
@@ -240,11 +241,11 @@ body {
         (name = "Health", description = "Diagnostyka serwera, połączenia z PostgreSQL oraz liczby aktywnych agentów WebSocket"),
         (name = "Auth", description = "Rejestracja, logowanie (Argon2id + JWT HS256), profil zalogowanego użytkownika, wylogowanie z dezaktywacją tokenu i zmiana hasła"),
         (name = "Users", description = "Publiczny ranking ludzkich typerów, stawianie kuponów przez REST oraz historia zakładów użytkowników"),
-        (name = "Matches", description = "Przeglądanie, filtrowanie (w tym competition) i paginacja meczów sportowych (FOOTBALL, BASKETBALL, TENNIS, CS2) wraz z kursami MARKET_AVG i JSONB match_details"),
+        (name = "Matches", description = "Przeglądanie, filtrowanie (w tym competition) i paginacja meczów sportowych (FOOTBALL, BASKETBALL, TENNIS, CS2, HOCKEY) wraz z kursami MARKET_AVG, external_ids i JSONB match_details"),
         (name = "Basketball", description = "Sezonowe statystyki zaawansowane zawodników NBA (leaguedashplayerstats) oraz bieżący raport kontuzji i zawieszeń (ESPN)"),
         (name = "Agents", description = "Rejestracja agentów AI, produkcyjny ranking ROI i historia kuponów"),
         (name = "Predictions", description = "Przyjmowanie prognoz z silników predykcyjnych ML, automatyczna wycena kursów MARKET_AVG i broadcast okazji na WebSocket"),
-        (name = "Ingest", description = "Ręczne wyzwalanie synchronizacji danych sportowych (football, basketball, tennis, cs2, all) poza harmonogramem"),
+        (name = "Ingest", description = "Ręczne wyzwalanie synchronizacji danych sportowych (football, basketball, tennis, cs2, hockey, all) poza harmonogramem"),
         (name = "Simulation", description = "Rozliczanie kuponów produkcyjnych (agentów AI i użytkowników) oraz izolowany historyczny backtesting dzień po dniu (BacktestStore)")
     )
 )]

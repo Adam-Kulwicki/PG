@@ -30,10 +30,10 @@ pub fn router() -> Router<AppState> {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct MatchFilter {
-    /// Dyscyplina: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"` lub `"CS2"` (wielkość liter bez znaczenia).
+    /// Dyscyplina: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"`, `"CS2"` lub `"HOCKEY"` (wielkość liter bez znaczenia).
     #[param(example = "BASKETBALL")]
     pub sport: Option<String>,
-    /// Kod rozgrywek (`competitions.external_code`), np. `"NBA"`, `"EUROLEAGUE"`, `"PL"`, `"ATP"` (wielkość liter bez znaczenia).
+    /// Kod rozgrywek (`competitions.external_code`), np. `"NBA"`, `"EUROLEAGUE"`, `"PL"`, `"ATP"`, `"NHL"` (wielkość liter bez znaczenia).
     #[param(example = "NBA")]
     pub competition: Option<String>,
     /// Status meczu: `"SCHEDULED"`, `"LIVE"`, `"FINISHED"`, `"POSTPONED"` lub `"CANCELLED"` (wielkość liter bez znaczenia).
@@ -107,6 +107,7 @@ pub async fn list_matches(
             m.away_score,
             m.winner,
             m.match_details,
+            m.external_ids,
             o.odds_home,
             o.odds_draw,
             o.odds_away
@@ -181,6 +182,7 @@ pub async fn get_match_by_id(
             m.away_score,
             m.winner,
             m.match_details,
+            m.external_ids,
             o.odds_home,
             o.odds_draw,
             o.odds_away

@@ -10,16 +10,16 @@ use sqlx::{types::Json, FromRow};
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Competition {
     pub id: i32,
-    /// "FOOTBALL", "BASKETBALL", "TENNIS" lub "CS2".
+    /// "FOOTBALL", "BASKETBALL", "TENNIS", "CS2" lub "HOCKEY".
     pub sport: String,
     pub name: String,
     pub country_or_category: Option<String>,
-    /// Unikalny kod używany przy imporcie danych, np. "PL", "NBA", "ATP", "CS2".
+    /// Unikalny kod używany przy imporcie danych, np. "PL", "NBA", "ATP", "CS2", "NHL".
     pub external_code: String,
     pub created_at: DateTime<Utc>,
 }
 
-/// Uczestnik meczu: drużyna (piłka, koszykówka, CS2) albo zawodnik (tenis).
+/// Uczestnik meczu: drużyna (piłka, koszykówka, CS2, hokej) albo zawodnik (tenis).
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct Participant {
     pub id: i32,

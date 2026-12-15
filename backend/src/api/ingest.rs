@@ -16,7 +16,7 @@ use crate::{
     state::AppState,
 };
 
-/// Trasa: `POST /{sport}` (`football`, `basketball`, `tennis`, `cs2` lub `all`).
+/// Trasa: `POST /{sport}` (`football`, `basketball`, `tennis`, `cs2`, `hockey` lub `all`).
 pub fn router() -> Router<AppState> {
     Router::new().route("/{sport}", post(trigger_ingest))
 }
@@ -35,7 +35,7 @@ pub struct IngestQuery {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct IngestStartedResponse {
     /// Lista dyscyplin zakolejkowanych do synchronizacji w tle.
-    #[schema(example = json!(["football", "basketball", "tennis", "cs2"]))]
+    #[schema(example = json!(["football", "basketball", "tennis", "cs2", "hockey"]))]
     pub started: Vec<String>,
     /// Czy uruchomiono synchronizację wraz z sezonami historycznymi.
     #[schema(example = true)]
@@ -54,18 +54,20 @@ pub struct IngestStartedResponse {
 ///
 /// * **`cs2`** — PandaScore Free (/csgo/* + składy turniejowe) + Kaggle CSV (ektarr/counter-strike-pro-matches, kontrola wersji i cache data/cs2_games.csv).
 ///
-/// * **`all`** — uruchamia kolejno wszystkie 4 dyscypliny.
+/// * **`hockey`** — NHL bez klucza API: api-web.nhle.com/v1 (/schedule/{YYYY-MM-DD}, sezony regularne i Playoffs, wyniki REG/OT/SO).
+///
+/// * **`all`** — uruchamia kolejno wszystkie 5 dyscyplin.
 #[utoipa::path(
     post,
     path = "/api/v1/ingest/{sport}",
     tag = "Ingest",
     params(
-        ("sport" = String, Path, description = "Dyscyplina: `football`, `basketball`, `tennis`, `cs2` lub `all` (wielkość liter bez znaczenia)", example = "all"),
+        ("sport" = String, Path, description = "Dyscyplina: `football`, `basketball`, `tennis`, `cs2`, `hockey` lub `all` (wielkość liter bez znaczenia)", example = "all"),
         IngestQuery
     ),
     responses(
         (status = 202, description = "Import uruchomiony w tle", body = IngestStartedResponse),
-        (status = 400, description = "Nieznana dyscyplina (dozwolone: football, basketball, tennis, cs2, all)", body = crate::error::ErrorResponse)
+        (status = 400, description = "Nieznana dyscyplina (dozwolone: football, basketball, tennis, cs2, hockey, all)", body = crate::error::ErrorResponse)
     )
 )]
 pub async fn trigger_ingest(
@@ -81,7 +83,7 @@ pub async fn trigger_ingest(
             Some(s) => vec![*s],
             None => {
                 return Err(AppError::BadRequest(format!(
-                    "Nieznana dyscyplina '{}' (dozwolone: football, basketball, tennis, cs2, all)",
+                    "Nieznana dyscyplina '{}' (dozwolone: football, basketball, tennis, cs2, hockey, all)",
                     sport
                 )))
             }

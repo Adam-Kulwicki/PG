@@ -1,7 +1,7 @@
 // src/ingest/mod.rs
 //! Warstwa ETL: pobieranie danych sportowych z zewnętrznych API i zapis do PostgreSQL.
 //!
-//! Każde źródło (`football`, `basketball`, `tennis`, `cs2`) tłumaczy odpowiedź dostawcy na wspólny
+//! Każde źródło (`football`, `basketball`, `tennis`, `cs2`, `hockey`) tłumaczy odpowiedź dostawcy na wspólny
 //! typ [`IngestedMatch`], a [`store_matches`] zapisuje go idempotentnie
 //! (`INSERT ... ON CONFLICT DO UPDATE` oraz dopasowanie po `external_ids` i oknie czasowym),
 //! więc import można bezpiecznie powtarzać.
@@ -12,6 +12,7 @@
 pub mod basketball;
 pub mod cs2;
 pub mod football;
+pub mod hockey;
 pub mod tennis;
 
 use std::{collections::HashMap, time::Duration};
@@ -29,7 +30,7 @@ use crate::{
 };
 
 /// Obsługiwane dyscypliny w kolejności, w jakiej są importowane w każdym cyklu.
-pub const SPORTS: [&str; 4] = ["football", "basketball", "tennis", "cs2"];
+pub const SPORTS: [&str; 5] = ["football", "basketball", "tennis", "cs2", "hockey"];
 
 /// Ile razy ponawiamy zapytanie po odpowiedzi `429 Too Many Requests`.
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
@@ -60,7 +61,7 @@ impl IngestedParticipant {
 /// Mecz znormalizowany do schematu bazy, gotowy do zapisu przez [`store_matches`].
 #[derive(Debug, Clone)]
 pub struct IngestedMatch {
-    /// "FOOTBALL", "BASKETBALL", "TENNIS" lub "CS2".
+    /// "FOOTBALL", "BASKETBALL", "TENNIS", "CS2" lub "HOCKEY".
     pub sport: &'static str,
     /// Unikalny kod rozgrywek (`competitions.external_code`), np. "PL".
     pub competition_code: String,
@@ -465,6 +466,30 @@ pub fn merge_match_details(existing: MatchDetails, incoming: MatchDetails) -> Ma
                 },
             }
         }
+        (
+            MatchDetails::Hockey {
+                outcome_type: old_outcome_type,
+                game_date: old_game_date,
+                season_type: old_season_type,
+                is_neutral_site: old_is_neutral_site,
+            },
+            MatchDetails::Hockey {
+                outcome_type: new_outcome_type,
+                game_date: new_game_date,
+                season_type: new_season_type,
+                is_neutral_site: new_is_neutral_site,
+            },
+        ) => MatchDetails::Hockey {
+            outcome_type: new_outcome_type.or(old_outcome_type),
+            game_date: new_game_date
+                .filter(|date| !date.trim().is_empty())
+                .or(old_game_date),
+            season_type: new_season_type.or(old_season_type),
+            is_neutral_site: match (old_is_neutral_site, new_is_neutral_site) {
+                (Some(true), _) | (_, Some(true)) => Some(true),
+                (old, new) => new.or(old),
+            },
+        },
         (_, incoming) => incoming,
     }
 }
@@ -945,7 +970,7 @@ async fn upsert_participant(
     Ok(id)
 }
 
-/// Importuje wskazaną dyscyplinę (`football`, `basketball`, `tennis`, `cs2`).
+/// Importuje wskazaną dyscyplinę (`football`, `basketball`, `tennis`, `cs2`, `hockey`).
 /// `include_history` dodatkowo pobiera sezony historyczne.
 pub async fn run_sport(state: &AppState, sport: &str, include_history: bool) -> AppResult<usize> {
     match sport {
@@ -953,8 +978,9 @@ pub async fn run_sport(state: &AppState, sport: &str, include_history: bool) -> 
         "basketball" => basketball::sync(state, include_history).await,
         "tennis" => tennis::sync(state, include_history).await,
         "cs2" => cs2::sync(state, include_history).await,
+        "hockey" => hockey::sync(state, include_history).await,
         other => Err(AppError::BadRequest(format!(
-            "Nieznana dyscyplina '{}' (dozwolone: football, basketball, tennis, cs2)",
+            "Nieznana dyscyplina '{}' (dozwolone: football, basketball, tennis, cs2, hockey)",
             other
         ))),
     }

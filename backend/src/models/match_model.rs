@@ -289,6 +289,24 @@ pub enum MatchDetails {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         veto: Vec<Cs2VetoAction>,
     },
+    /// Hokej na lodzie (NHL): sposób rozstrzygnięcia (`REG`/`OT`/`SO`), data ligowa, typ sezonu i teren neutralny.
+    Hockey {
+        /// Sposób zakończenia meczu (`"REG"`, `"OT"` lub `"SO"`); `None` przed zakończeniem.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schema(example = "REG")]
+        outcome_type: Option<String>,
+        /// Kalendarzowa data meczu w formacie `"YYYY-MM-DD"` (czas ligi NHL — pod `DAYS_REST` i `IS_B2B`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schema(example = "2026-10-15")]
+        game_date: Option<String>,
+        /// Typ rozgrywek (`"Regular Season"` lub `"Playoffs"`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schema(example = "Regular Season")]
+        season_type: Option<String>,
+        /// Czy mecz rozgrywany jest na terenie neutralnym (np. NHL Global Series).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        is_neutral_site: Option<bool>,
+    },
 }
 
 /// Mecz (przeszły, trwający lub nadchodzący) – wiersz tabeli `matches`.
@@ -314,7 +332,7 @@ pub struct Match {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Kursy bukmacherskie dla meczu (`1X2` dla piłki nożnej, `12` dla koszykówki, tenisa i CS2).
+/// Kursy bukmacherskie dla meczu (`1X2` dla piłki nożnej, `12` dla koszykówki, tenisa, CS2 i hokeja).
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct MatchOdds {
     pub id: i32,
@@ -322,22 +340,22 @@ pub struct MatchOdds {
     /// Źródło kursu; giełda używa kursu `"MARKET_AVG"`.
     pub bookmaker: String,
     pub odds_home: Decimal,
-    /// `None` dla sportów bez remisu (`BASKETBALL`, `TENNIS`, `CS2`).
+    /// `None` dla sportów bez remisu (`BASKETBALL`, `TENNIS`, `CS2`, `HOCKEY`).
     pub odds_draw: Option<Decimal>,
     pub odds_away: Decimal,
     pub updated_at: DateTime<Utc>,
 }
 
 /// Widok meczu zwracany przez `GET /api/v1/matches` oraz `GET /api/v1/matches/{id}`,
-/// wzbogacony o nazwy uczestników, polimorficzne `match_details` i kursy `MARKET_AVG`.
+/// wzbogacony o nazwy uczestników, polimorficzne `match_details`, `external_ids` i kursy `MARKET_AVG`.
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow, ToSchema)]
 pub struct MatchWithDetailsDto {
     #[schema(example = 4)]
     pub id: i32,
-    /// Dyscyplina: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"` lub `"CS2"`.
+    /// Dyscyplina: `"FOOTBALL"`, `"BASKETBALL"`, `"TENNIS"`, `"CS2"` lub `"HOCKEY"`.
     #[schema(example = "FOOTBALL")]
     pub sport: String,
-    /// Unikalny kod rozgrywek (`competitions.external_code`), np. `"PL"`, `"NBA"`, `"EUROLEAGUE"`, `"ATP"`.
+    /// Unikalny kod rozgrywek (`competitions.external_code`), np. `"PL"`, `"NBA"`, `"EUROLEAGUE"`, `"ATP"`, `"NHL"`.
     #[schema(example = "PL")]
     pub competition_code: String,
     #[schema(example = "Premier League")]
@@ -371,6 +389,9 @@ pub struct MatchWithDetailsDto {
     /// Szczegóły specyficzne dla dyscypliny (rozróżniane polem `sport_type`).
     #[schema(value_type = MatchDetails)]
     pub match_details: Json<MatchDetails>,
+    /// Identyfikatory meczu u zewnętrznych dostawców (np. `{"nhl_game_id": 2025020001}`).
+    #[schema(value_type = Object, example = json!({"nhl_game_id": 2025020001}))]
+    pub external_ids: Json<Value>,
     /// Kurs `MARKET_AVG` na wygraną gospodarza (`null`, jeśli brak kursów).
     #[schema(example = 2.65)]
     pub odds_home: Option<Decimal>,

@@ -37,6 +37,7 @@ describe('API DTO mappers (snake_case -> camelCase)', () => {
           away_rank: 2,
         },
       },
+      external_ids: { football_data: 5001 },
       odds_home: '2.65',
       odds_draw: '3.40',
       odds_away: '2.60',
@@ -44,12 +45,59 @@ describe('API DTO mappers (snake_case -> camelCase)', () => {
 
     expect(mapped.competitionCode).toBe('PL');
     expect(mapped.homeShortCode).toBe('CHE');
+    expect(mapped.externalIds).toEqual({ football_data: 5001 });
     expect(mapped.oddsHome).toBe(2.65);
     expect(mapped.oddsDraw).toBe(3.4);
     expect(mapped.oddsAway).toBe(2.6);
     expect(mapped.matchDetails.sportType).toBe('football');
     if (mapped.matchDetails.sportType === 'football') {
       expect(mapped.matchDetails.preMatchElo?.homeElo).toBe(1920.5);
+    }
+  });
+
+  it('maps hockey MatchWithDetailsWireDto with outcome_type and nhl_game_id', () => {
+    const mapped = mapMatch({
+      id: 77,
+      sport: 'HOCKEY',
+      competition_code: 'NHL',
+      competition_name: 'NHL',
+      season: '2024-2025',
+      match_date: '2024-10-08T17:00:00Z',
+      status: 'FINISHED',
+      home_participant_id: 7,
+      home_name: 'Buffalo Sabres',
+      home_short_code: 'BUF',
+      away_participant_id: 1,
+      away_name: 'New Jersey Devils',
+      away_short_code: 'NJD',
+      home_score: 4,
+      away_score: 3,
+      winner: 'HOME',
+      match_details: {
+        sport_type: 'hockey',
+        outcome_type: 'OT',
+        game_date: '2024-10-08',
+        season_type: 'Regular Season',
+        is_neutral_site: true,
+      },
+      external_ids: { nhl_game_id: 2024020002 },
+      odds_home: '1.85',
+      odds_draw: null,
+      odds_away: '2.05',
+    });
+
+    expect(mapped.sport).toBe('HOCKEY');
+    expect(mapped.competitionCode).toBe('NHL');
+    expect(mapped.externalIds).toEqual({ nhl_game_id: 2024020002 });
+    expect(mapped.oddsHome).toBe(1.85);
+    expect(mapped.oddsDraw).toBeNull();
+    expect(mapped.oddsAway).toBe(2.05);
+    expect(mapped.matchDetails.sportType).toBe('hockey');
+    if (mapped.matchDetails.sportType === 'hockey') {
+      expect(mapped.matchDetails.outcomeType).toBe('OT');
+      expect(mapped.matchDetails.gameDate).toBe('2024-10-08');
+      expect(mapped.matchDetails.seasonType).toBe('Regular Season');
+      expect(mapped.matchDetails.isNeutralSite).toBe(true);
     }
   });
 

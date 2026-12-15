@@ -91,6 +91,12 @@ const INGEST_TARGETS: {
     description:
       'PandaScore Free (/csgo/* + składy) oraz wzbogacanie z Kaggle CSV.',
   },
+  {
+    key: 'hockey',
+    title: 'Hokej na lodzie (NHL)',
+    description:
+      'Publiczne API NHL (api-web.nhle.com/v1): Regular Season, Playoffs oraz REG/OT/SO.',
+  },
 ];
 
 /**
@@ -628,7 +634,7 @@ export function AdminPanelPage() {
               </div>
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
               {INGEST_TARGETS.map((item) => (
                 <div
                   key={item.key}

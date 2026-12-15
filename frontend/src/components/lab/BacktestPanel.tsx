@@ -256,6 +256,7 @@ export function BacktestPanel() {
               <option value="BASKETBALL">BASKETBALL</option>
               <option value="TENNIS">TENNIS</option>
               <option value="CS2">CS2</option>
+              <option value="HOCKEY">HOCKEY</option>
             </Select>
           </div>
           <div>

@@ -682,6 +682,135 @@ function Cs2DetailsView({ match }: { match: MatchItem }) {
   );
 }
 
+/**
+ * Tłumaczy kod zakończenia meczu NHL (`REG` / `OT` / `SO`) na czytelną etykietę po polsku.
+ */
+function formatHockeyOutcomeLabel(
+  outcomeType: string | null | undefined
+): string | null {
+  const normalized = outcomeType?.trim().toUpperCase();
+  if (!normalized) {
+    return null;
+  }
+  switch (normalized) {
+    case 'REG':
+      return 'Czas regulaminowy (REG)';
+    case 'OT':
+      return 'Dogrywka (OT)';
+    case 'SO':
+      return 'Rzuty karne (SO)';
+    default:
+      return normalized;
+  }
+}
+
+/**
+ * Odczytuje identyfikator meczu z API NHL z mapy `externalIds`.
+ */
+function extractNhlGameId(externalIds: Record<string, unknown>): string | null {
+  const rawId = externalIds.nhl_game_id;
+  if (typeof rawId === 'number' || typeof rawId === 'string') {
+    const formatted = String(rawId).trim();
+    return formatted.length > 0 ? formatted : null;
+  }
+  return null;
+}
+
+function HockeyDetailsView({ match }: { match: MatchItem }) {
+  if (match.matchDetails.sportType !== 'hockey') {
+    return null;
+  }
+
+  const { outcomeType, gameDate, seasonType, isNeutralSite } =
+    match.matchDetails;
+  const normalizedOutcome = outcomeType?.trim().toUpperCase() ?? null;
+  const outcomeLabel = formatHockeyOutcomeLabel(outcomeType);
+  const isExtraTimeOutcome =
+    normalizedOutcome === 'OT' || normalizedOutcome === 'SO';
+  const nhlGameId = extractNhlGameId(match.externalIds);
+
+  return (
+    <div className="space-y-5">
+      <Card className="p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-sm font-semibold tracking-wide text-muted uppercase">
+            Parametry i rozstrzygnięcie (NHL)
+          </h3>
+          <div className="flex flex-wrap gap-2 text-xs">
+            {seasonType && (
+              <span className="rounded-lg border border-muted/30 bg-canvas-deep px-2.5 py-0.5 text-text-secondary">
+                {seasonType}
+              </span>
+            )}
+            {gameDate && (
+              <span className="font-numeric rounded-lg border border-muted/30 bg-canvas-deep px-2.5 py-0.5 text-text-secondary">
+                Data ligowa: {gameDate}
+              </span>
+            )}
+            {isNeutralSite && (
+              <span className="rounded-lg border border-brand-gold/40 bg-brand-gold/12 px-2.5 py-0.5 text-brand-gold">
+                Teren neutralny
+              </span>
+            )}
+            {outcomeLabel && (
+              <span
+                className={`rounded-lg border px-2.5 py-0.5 font-semibold ${
+                  isExtraTimeOutcome
+                    ? 'border-warning/40 bg-warning/15 text-warning'
+                    : 'border-muted/30 bg-canvas-deep text-accent'
+                }`}
+              >
+                {outcomeLabel}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <dl className="grid gap-x-6 gap-y-2.5 text-sm sm:grid-cols-2">
+          <div className="flex justify-between gap-3 border-b border-muted/15 pb-2">
+            <dt className="text-text-secondary">Sposób rozstrzygnięcia</dt>
+            <dd className="font-medium text-accent">
+              {outcomeLabel ?? 'Oczekuje na wynik'}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-3 border-b border-muted/15 pb-2">
+            <dt className="text-text-secondary">Typ rozgrywek</dt>
+            <dd className="font-medium text-accent">{seasonType ?? '—'}</dd>
+          </div>
+          <div className="flex justify-between gap-3 border-b border-muted/15 pb-2">
+            <dt className="text-text-secondary">Data ligowa (NHL)</dt>
+            <dd className="font-numeric font-medium text-accent">
+              {gameDate ?? '—'}
+            </dd>
+          </div>
+          <div className="flex justify-between gap-3 border-b border-muted/15 pb-2">
+            <dt className="text-text-secondary">Rynek rozliczeniowy</dt>
+            <dd className="font-medium text-accent">Rynek 12 (z OT / SO)</dd>
+          </div>
+          <div className="flex justify-between gap-3 border-b border-muted/15 pb-2">
+            <dt className="text-text-secondary">Miejsce spotkania</dt>
+            <dd className="font-medium text-accent">
+              {isNeutralSite === true
+                ? 'Teren neutralny'
+                : isNeutralSite === false
+                  ? 'Hala gospodarza'
+                  : '—'}
+            </dd>
+          </div>
+          {nhlGameId && (
+            <div className="flex justify-between gap-3 border-b border-muted/15 pb-2">
+              <dt className="text-text-secondary">NHL Game ID</dt>
+              <dd className="font-numeric font-medium text-accent">
+                {nhlGameId}
+              </dd>
+            </div>
+          )}
+        </dl>
+      </Card>
+    </div>
+  );
+}
+
 export function MatchDetailsSections({ match }: { match: MatchItem }) {
   switch (match.matchDetails.sportType) {
     case 'football':
@@ -692,5 +821,7 @@ export function MatchDetailsSections({ match }: { match: MatchItem }) {
       return <TennisDetailsView match={match} />;
     case 'cs2':
       return <Cs2DetailsView match={match} />;
+    case 'hockey':
+      return <HockeyDetailsView match={match} />;
   }
 }

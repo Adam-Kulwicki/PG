@@ -3,7 +3,9 @@
  * Surowe kontrakty JSON (snake_case) z backendu są mapowane w warstwie `src/api/mappers/`.
  */
 
-export type SportCode = 'FOOTBALL' | 'BASKETBALL' | 'TENNIS' | 'CS2';
+export type SportCode = 'FOOTBALL' | 'BASKETBALL' | 'TENNIS' | 'CS2' | 'HOCKEY';
+
+export type HockeyOutcomeType = 'REG' | 'OT' | 'SO';
 
 export type MatchStatus =
   | 'SCHEDULED'
@@ -204,6 +206,13 @@ export type MatchDetails =
       awayRoster: Cs2Player[];
       playerStats: Cs2PlayerStats[];
       veto: Cs2VetoAction[];
+    }
+  | {
+      sportType: 'hockey';
+      outcomeType?: HockeyOutcomeType | string | null;
+      gameDate?: string | null;
+      seasonType?: string | null;
+      isNeutralSite?: boolean | null;
     };
 
 export interface MatchItem {
@@ -224,6 +233,7 @@ export interface MatchItem {
   awayScore: number | null;
   winner: string | null;
   matchDetails: MatchDetails;
+  externalIds: Record<string, unknown>;
   oddsHome: number | null;
   oddsDraw: number | null;
   oddsAway: number | null;

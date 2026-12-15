@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Crosshair,
   Dribbble,
+  Snowflake,
   Trophy,
   Volleyball,
 } from 'lucide-react';
@@ -38,9 +39,26 @@ function getSportIcon(sport: string) {
       return Dribbble;
     case 'CS2':
       return Crosshair;
+    case 'HOCKEY':
+      return Snowflake;
     default:
       return Trophy;
   }
+}
+
+/**
+ * Zwraca skrót dogrywki lub rzutów karnych (`OT` / `SO`) dla zakończonego meczu hokeja,
+ * aby tablica kursów od razu wyróżniała spotkania rozstrzygnięte po czasie regulaminowym.
+ */
+function getHockeyExtraOutcomeTag(match: MatchItem): string | null {
+  if (match.matchDetails.sportType !== 'hockey') {
+    return null;
+  }
+  const normalizedOutcome = match.matchDetails.outcomeType?.toUpperCase();
+  if (normalizedOutcome === 'OT' || normalizedOutcome === 'SO') {
+    return normalizedOutcome;
+  }
+  return null;
 }
 
 /**
@@ -156,6 +174,7 @@ export function LeagueOddsGroup({
               match.oddsHome !== null && match.oddsAway !== null;
             const isLive = match.status === 'LIVE';
             const isFinished = match.status === 'FINISHED';
+            const hockeyOutcomeTag = getHockeyExtraOutcomeTag(match);
 
             return (
               <div
@@ -178,7 +197,7 @@ export function LeagueOddsGroup({
                       </span>
                     ) : isFinished ? (
                       <span className="font-numeric block text-[11px] text-muted">
-                        Koniec
+                        Koniec{hockeyOutcomeTag ? ` (${hockeyOutcomeTag})` : ''}
                         <span className="block text-[10px]">
                           {formatShortDateTime(match.matchDate)}
                         </span>

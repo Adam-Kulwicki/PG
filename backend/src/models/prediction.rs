@@ -32,7 +32,7 @@ pub struct Prediction {
     /// Prawdopodobieństwo wygranej gospodarza w przedziale `[0.0, 1.0]`.
     #[schema(example = 0.34)]
     pub prob_home: Decimal,
-    /// Prawdopodobieństwo remisu (`0.0` dla sportów bez remisu: koszykówka, tenis, CS2).
+    /// Prawdopodobieństwo remisu (`0.0` dla sportów bez remisu: koszykówka, tenis, CS2, hokej).
     #[schema(example = 0.28)]
     pub prob_draw: Decimal,
     /// Prawdopodobieństwo wygranej gościa w przedziale `[0.0, 1.0]`.

@@ -386,6 +386,9 @@ pub struct Config {
     pub ingest_tennis_tours: Vec<String>,
     /// Opcjonalny rok startowy filtrowania meczów CS2 z Kaggle CSV (`INGEST_CS2_START_YEAR`; brak = cały zbiór).
     pub ingest_cs2_start_year: Option<i32>,
+    /// Rok startowy historii NHL, np. `2018` lub `2018-19`
+    /// (`INGEST_NHL_START_SEASON`; brak = dwa ostatnie zakończone sezony).
+    pub ingest_nhl_start_season: Option<i32>,
     /// Identyfikator ligi Euroligi w TheSportsDB (`THESPORTSDB_EUROLEAGUE_ID`);
     /// bez niego Euroliga jest pomijana.
     pub thesportsdb_euroleague_id: Option<String>,
@@ -539,6 +542,7 @@ impl Config {
         let ingest_tennis_start_year =
             env_start_year("INGEST_TENNIS_START_YEAR", Some("INGEST_TENNIS_YEARS"));
         let ingest_cs2_start_year = env_start_year("INGEST_CS2_START_YEAR", None);
+        let ingest_nhl_start_season = env_start_year("INGEST_NHL_START_SEASON", None);
 
         let bookmaker_margin = match env_non_empty("BOOKMAKER_MARGIN") {
             Some(raw) => match raw.parse::<Decimal>() {
@@ -616,6 +620,7 @@ impl Config {
             ingest_tennis_start_year,
             ingest_tennis_tours,
             ingest_cs2_start_year,
+            ingest_nhl_start_season,
             thesportsdb_euroleague_id: env_non_empty("THESPORTSDB_EUROLEAGUE_ID"),
             bookmaker_margin,
             jwt_secret,

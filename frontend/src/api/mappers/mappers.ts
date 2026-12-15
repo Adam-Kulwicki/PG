@@ -305,6 +305,14 @@ export function mapMatchDetails(dto: MatchDetailsWireDto): MatchDetails {
           mapName: step.map_name,
         })),
       };
+    case 'hockey':
+      return {
+        sportType: 'hockey',
+        outcomeType: dto.outcome_type ?? null,
+        gameDate: dto.game_date ?? null,
+        seasonType: dto.season_type ?? null,
+        isNeutralSite: dto.is_neutral_site ?? null,
+      };
   }
 }
 
@@ -327,6 +335,7 @@ export function mapMatch(dto: MatchWithDetailsWireDto): MatchItem {
     awayScore: dto.away_score,
     winner: dto.winner,
     matchDetails: mapMatchDetails(dto.match_details),
+    externalIds: dto.external_ids ?? {},
     oddsHome: parseOptionalDecimal(dto.odds_home),
     oddsDraw: parseOptionalDecimal(dto.odds_draw),
     oddsAway: parseOptionalDecimal(dto.odds_away),

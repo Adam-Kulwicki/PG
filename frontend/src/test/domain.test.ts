@@ -109,6 +109,7 @@ describe('odds and coupon calculations', () => {
         htAway: null,
         round: '12',
       },
+      externalIds: {},
       oddsHome: 2.65,
       oddsDraw: 3.4,
       oddsAway: 2.6,
@@ -117,5 +118,15 @@ describe('odds and coupon calculations', () => {
     expect(isMatchBettable(match)).toBe(true);
     expect(isMatchBettable({ ...match, oddsHome: null })).toBe(false);
     expect(isMatchBettable({ ...match, status: 'LIVE' })).toBe(false);
+    expect(
+      isMatchBettable({
+        ...match,
+        sport: 'HOCKEY',
+        competitionCode: 'NHL',
+        competitionName: 'NHL',
+        oddsDraw: null,
+        matchDetails: { sportType: 'hockey' },
+      })
+    ).toBe(true);
   });
 });

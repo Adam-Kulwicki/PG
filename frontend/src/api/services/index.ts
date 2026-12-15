@@ -358,6 +358,7 @@ export type IngestSportTarget =
   | 'basketball'
   | 'tennis'
   | 'cs2'
+  | 'hockey'
   | 'all';
 
 export const ingestApi = {

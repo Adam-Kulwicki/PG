@@ -38,6 +38,7 @@ const SAMPLE_FOOTBALL_MATCH: MatchItem = {
     htAway: null,
     round: 'Matchday 18',
   },
+  externalIds: {},
   oddsHome: 2.45,
   oddsDraw: 3.3,
   oddsAway: 2.85,

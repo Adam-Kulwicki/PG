@@ -184,6 +184,13 @@ export type MatchDetailsWireDto =
       away_roster?: Cs2PlayerWireDto[];
       player_stats?: Cs2PlayerStatsWireDto[];
       veto?: Cs2VetoActionWireDto[];
+    }
+  | {
+      sport_type: 'hockey';
+      outcome_type?: string | null;
+      game_date?: string | null;
+      season_type?: string | null;
+      is_neutral_site?: boolean | null;
     };
 
 export interface MatchWithDetailsWireDto {
@@ -204,6 +211,7 @@ export interface MatchWithDetailsWireDto {
   away_score: number | null;
   winner: string | null;
   match_details: MatchDetailsWireDto;
+  external_ids?: Record<string, unknown>;
   odds_home: DecimalWire | null;
   odds_draw: DecimalWire | null;
   odds_away: DecimalWire | null;

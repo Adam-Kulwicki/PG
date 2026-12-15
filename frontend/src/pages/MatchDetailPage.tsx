@@ -14,10 +14,27 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useBetSlip } from '../context/BetSlipContext';
 import { formatSelectionShort, isMatchBettable } from '../domain/odds';
-import type { BetSelection } from '../domain/types';
+import type { BetSelection, MatchItem } from '../domain/types';
 import { useMatchDetail, useMyBets } from '../hooks/useBackendQueries';
 import { formatDateTime } from '../utils/date';
 import { formatOdds } from '../utils/decimal';
+
+/**
+ * Zwraca czytelny dopisek pod wynikiem końcowym, gdy mecz NHL rozstrzygnął się po OT lub SO.
+ */
+function formatHockeyResultSubtitle(match: MatchItem): string | null {
+  if (match.matchDetails.sportType !== 'hockey') {
+    return null;
+  }
+  const normalizedOutcome = match.matchDetails.outcomeType?.toUpperCase();
+  if (normalizedOutcome === 'OT') {
+    return 'Po dogrywce (OT)';
+  }
+  if (normalizedOutcome === 'SO') {
+    return 'Po rzutach karnych (SO)';
+  }
+  return null;
+}
 
 export function MatchDetailPage() {
   const { id } = useParams();
@@ -59,6 +76,7 @@ export function MatchDetailPage() {
   const hasDrawMarket =
     match.sport.toUpperCase() === 'FOOTBALL' || match.oddsDraw !== null;
   const hasAnyOdds = match.oddsHome !== null && match.oddsAway !== null;
+  const hockeyResultSubtitle = formatHockeyResultSubtitle(match);
 
   const renderOddsCard = (
     selection: BetSelection,
@@ -173,6 +191,11 @@ export function MatchDetailPage() {
                     Remis
                   </span>
                 )}
+                {hockeyResultSubtitle && (
+                  <span className="mt-1 text-xs font-medium text-warning">
+                    {hockeyResultSubtitle}
+                  </span>
+                )}
               </div>
 
               <div>
@@ -222,7 +245,7 @@ export function MatchDetailPage() {
             </div>
           </Card>
 
-          {/* Polimorficzne szczegóły dla 4 sportów */}
+          {/* Polimorficzne szczegóły dla 5 sportów */}
           <MatchDetailsSections match={match} />
         </div>
 

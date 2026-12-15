@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { LeagueOddsGroup } from '../components/matches/LeagueOddsGroup';
 import { MatchCard } from '../components/matches/MatchCard';
+import { MatchDetailsSections } from '../components/matches/MatchDetailsSections';
 import { BetSlipProvider, useBetSlip } from '../context/BetSlipContext';
 import type { MatchItem } from '../domain/types';
 
@@ -42,6 +43,36 @@ const SAMPLE_FOOTBALL_MATCH: MatchItem = {
   oddsHome: 2.45,
   oddsDraw: 3.3,
   oddsAway: 2.85,
+};
+
+const SAMPLE_HOCKEY_MATCH: MatchItem = {
+  id: 202,
+  sport: 'HOCKEY',
+  competitionCode: 'NHL',
+  competitionName: 'NHL',
+  season: '2026-2027',
+  matchDate: new Date(Date.now() + 7_200_000).toISOString(),
+  status: 'SCHEDULED',
+  homeParticipantId: 59,
+  homeName: 'Utah Mammoth',
+  homeShortCode: 'UTA',
+  awayParticipantId: 16,
+  awayName: 'Chicago Blackhawks',
+  awayShortCode: 'CHI',
+  homeScore: null,
+  awayScore: null,
+  winner: null,
+  matchDetails: {
+    sportType: 'hockey',
+    outcomeType: null,
+    gameDate: '2026-10-09',
+    seasonType: 'Regular Season',
+    isNeutralSite: false,
+  },
+  externalIds: { nhl_game_id: 2026020004 },
+  oddsHome: 1.75,
+  oddsDraw: null,
+  oddsAway: 2.15,
 };
 
 describe('MatchCard bookmaker odds UI', () => {
@@ -114,5 +145,70 @@ describe('MatchCard bookmaker odds UI', () => {
 
     fireEvent.click(screen.getByText('2.85'));
     expect(screen.getByTestId('slip-state')).toHaveTextContent('101:AWAY:2.85');
+  });
+
+  it('renders hockey 1/2 market without draw column and displays OT badge for finished NHL games', () => {
+    render(
+      <MemoryRouter>
+        <BetSlipProvider>
+          <MatchCard match={SAMPLE_HOCKEY_MATCH} />
+          <BetSlipObserver />
+        </BetSlipProvider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('Hokej')).toBeInTheDocument();
+    expect(screen.getByText('Utah Mammoth')).toBeInTheDocument();
+    expect(screen.getByText('1.75')).toBeInTheDocument();
+    expect(screen.getByText('2.15')).toBeInTheDocument();
+    expect(screen.queryByText('X')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('1.75'));
+    expect(screen.getByTestId('slip-state')).toHaveTextContent('202:HOME:1.75');
+  });
+
+  it('renders NHL league group with Koniec (OT) status and HockeyDetailsView metadata', () => {
+    const finishedOvertimeMatch: MatchItem = {
+      ...SAMPLE_HOCKEY_MATCH,
+      status: 'FINISHED',
+      homeScore: 4,
+      awayScore: 3,
+      winner: 'HOME',
+      matchDetails: {
+        sportType: 'hockey',
+        outcomeType: 'OT',
+        gameDate: '2026-04-20',
+        seasonType: 'Playoffs',
+        isNeutralSite: true,
+      },
+    };
+
+    render(
+      <MemoryRouter>
+        <BetSlipProvider>
+          <LeagueOddsGroup
+            group={{
+              key: 'HOCKEY::NHL::2026-2027',
+              sport: 'HOCKEY',
+              competitionCode: 'NHL',
+              competitionName: 'NHL',
+              season: '2026-2027',
+              hasDrawMarket: false,
+              matches: [finishedOvertimeMatch],
+            }}
+            myBetsByMatchId={new Map()}
+          />
+          <MatchDetailsSections match={finishedOvertimeMatch} />
+        </BetSlipProvider>
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(/Koniec \(OT\)/)).toBeInTheDocument();
+    expect(screen.getByText('Parametry i rozstrzygnięcie (NHL)')).toBeInTheDocument();
+    expect(screen.getAllByText('Dogrywka (OT)').length).toBeGreaterThan(0);
+    expect(screen.getByText('Data ligowa: 2026-04-20')).toBeInTheDocument();
+    expect(screen.getAllByText('Playoffs').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Teren neutralny').length).toBeGreaterThan(0);
+    expect(screen.getByText('2026020004')).toBeInTheDocument();
   });
 });
